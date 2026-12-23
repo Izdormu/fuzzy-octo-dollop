@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
 import { formatPrice } from '../../utils/formatters';
 import type { GraphicalOrderDrawing, PositionDrawing } from './types';
 import {
@@ -14,6 +14,7 @@ interface PositionSettingsModalProps {
   symbol: string;
   precision: number;
   onUpdate: (next: PositionDrawing | GraphicalOrderDrawing) => void;
+  onSaveAndExit: () => void;
   onClose: () => void;
 }
 
@@ -22,6 +23,7 @@ export function PositionSettingsModal({
   symbol,
   precision,
   onUpdate,
+  onSaveAndExit,
   onClose,
 }: PositionSettingsModalProps) {
   const [draft, setDraft] = useState<PositionDrawing | GraphicalOrderDrawing>(drawing);
@@ -61,9 +63,11 @@ export function PositionSettingsModal({
       />
       <div
         id="position-settings-modal"
+        data-drawing-keep-active="true"
         role="dialog"
         aria-modal="true"
         aria-label="Position and risk settings"
+        onPointerDown={(e) => e.stopPropagation()}
         className="relative z-10 flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 py-2.5">
@@ -81,7 +85,7 @@ export function PositionSettingsModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 space-y-3">
           {/* Prices */}
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
@@ -314,11 +318,15 @@ export function PositionSettingsModal({
 
         <div className="flex items-center justify-end border-t border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 py-2.5">
           <button
+            id="btn-position-save-exit"
             type="button"
-            onClick={onClose}
-            className="rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
+            title="Save & Exit"
+            aria-label="Save & Exit"
+            onClick={onSaveAndExit}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
           >
-            Done
+            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+            <span>Save &amp; Exit</span>
           </button>
         </div>
       </div>

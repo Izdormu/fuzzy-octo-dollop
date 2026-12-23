@@ -243,6 +243,23 @@ export function extendRayToBounds(
   return { x: p1.x + dx * tMax, y: p1.y + dy * tMax };
 }
 
+/**
+ * Compute rendered segment endpoints for free trendlines, rays, and extended lines.
+ * Anchors p1 and p2 remain unconstrained in chart coordinates.
+ */
+export function clipRaySegmentToBounds(
+  p1: ScreenPoint,
+  p2: ScreenPoint,
+  width: number,
+  height: number,
+  extendLeft: boolean,
+  extendRight: boolean,
+): { start: ScreenPoint; end: ScreenPoint } {
+  const start = extendLeft ? extendRayToBounds(p2, p1, width, height) : p1;
+  const end = extendRight ? extendRayToBounds(p1, p2, width, height) : p2;
+  return { start, end };
+}
+
 export function countBarsBetween(timeA: number, timeB: number, candles: Candle[]): number {
   const logA = timeToFractionalLogical(timeA, candles);
   const logB = timeToFractionalLogical(timeB, candles);

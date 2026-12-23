@@ -141,11 +141,13 @@ export function OrdersPanel({
     <>
       <div
         aria-hidden="true"
+        data-drawing-keep-active="true"
         onClick={onClose}
         className="fixed inset-0 z-30 bg-black/30 sm:hidden"
       />
       <aside
         id="order-panel"
+        data-drawing-keep-active="true"
         aria-label="Planned orders and positions"
         className="fixed inset-x-0 bottom-0 z-40 flex max-h-[75dvh] shrink-0 flex-col rounded-t-2xl border-t border-[var(--border-subtle)] bg-[#f5f6f7] pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.16)] sm:static sm:z-auto sm:max-h-none sm:w-72 sm:rounded-none sm:border-t-0 sm:border-l sm:pb-0 sm:shadow-none"
       >
@@ -173,7 +175,7 @@ export function OrdersPanel({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2.5 space-y-3">
           {/* New Planned Order Form */}
           <form
             onSubmit={handleSubmit}
@@ -426,12 +428,18 @@ export function OrdersPanel({
 
             <div className="flex gap-1.5">
               <button
+                id="btn-order-pick-on-chart"
                 type="button"
+                aria-pressed={activePick?.field === 'entry'}
                 onClick={() => handlePickField('entry')}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-black/5"
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-md)] border px-2 text-[11px] font-medium transition-colors ${
+                  activePick?.field === 'entry'
+                    ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-page)] text-[var(--text-primary)] hover:bg-black/5'
+                }`}
               >
                 <Crosshair className="h-3 w-3" />
-                Pick on chart
+                {activePick?.field === 'entry' ? 'Cancel pick' : 'Pick on chart'}
               </button>
               <button
                 id="btn-add-planned-order"

@@ -14,6 +14,7 @@ interface FibSettingsModalProps {
   onChange: (next: FibSettings) => void;
   onSaveAsDefault: (template: FibSettings) => void;
   onResetDefaults: () => FibSettings;
+  onSaveAndExit: () => void;
   onClose: () => void;
 }
 
@@ -34,6 +35,7 @@ export function FibSettingsModal({
   onChange,
   onSaveAsDefault,
   onResetDefaults,
+  onSaveAndExit,
   onClose,
 }: FibSettingsModalProps) {
   const [settings, setSettings] = useState<FibSettings>(() => cloneFibSettings(initialSettings));
@@ -120,9 +122,11 @@ export function FibSettingsModal({
       />
       <div
         id="fib-settings-modal"
+        data-drawing-keep-active="true"
         role="dialog"
         aria-modal="true"
         aria-label="Fibonacci Retracement Settings"
+        onPointerDown={(e) => e.stopPropagation()}
         className="relative z-10 flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
       >
         {/* Header */}
@@ -141,7 +145,7 @@ export function FibSettingsModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 space-y-4">
           {/* Behavior toggles */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px]">
@@ -365,12 +369,15 @@ export function FibSettingsModal({
             </button>
           </div>
           <button
-            id="btn-fib-done"
+            id="btn-fib-save-exit"
             type="button"
-            onClick={onClose}
-            className="rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
+            title="Save & Exit"
+            aria-label="Save & Exit"
+            onClick={onSaveAndExit}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
           >
-            Done
+            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+            <span>Save &amp; Exit</span>
           </button>
         </div>
       </div>

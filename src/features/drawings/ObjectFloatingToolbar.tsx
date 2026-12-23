@@ -1,4 +1,4 @@
-import { Copy, Lock, Settings, Trash2, Unlock } from 'lucide-react';
+import { Check, Copy, Lock, Settings, Trash2, Unlock } from 'lucide-react';
 import {
   DEFAULT_DRAWING_COLORS,
   isPositionOrOrder,
@@ -12,6 +12,7 @@ interface ObjectFloatingToolbarProps {
   onOpenSettings: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onSaveAndExit: () => void;
 }
 
 const LINE_WIDTHS = [1, 2, 3] as const;
@@ -27,8 +28,18 @@ export function ObjectFloatingToolbar({
   onOpenSettings,
   onDuplicate,
   onDelete,
+  onSaveAndExit,
 }: ObjectFloatingToolbarProps) {
   const supportsMonochrome = drawing.type === 'fibonacci' || isPositionOrOrder(drawing);
+  const supportsExtend = drawing.type === 'trendline' || drawing.type === 'ray';
+  const isExtLeft = supportsExtend ? Boolean(drawing.extendLeft) : false;
+  const isExtRight =
+    drawing.type === 'ray'
+      ? (drawing.extendRight ?? true)
+      : drawing.type === 'trendline'
+        ? Boolean(drawing.extendRight)
+        : false;
+
   const isMono =
     drawing.type === 'fibonacci'
       ? drawing.fib.monochrome
@@ -46,12 +57,14 @@ export function ObjectFloatingToolbar({
     <div
       id="object-floating-toolbar"
       role="toolbar"
+      data-drawing-keep-active="true"
       aria-label="Selected drawing options"
-      className="absolute top-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-1 shadow-md backdrop-blur-sm max-w-[calc(100%-24px)] overflow-x-auto no-scrollbar"
+      onPointerDown={(e) => e.stopPropagation()}
+      className="no-scrollbar absolute top-2.5 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-1 shadow-md backdrop-blur-sm"
     >
       {/* Color swatches */}
       {!isPositionOrOrder(drawing) && (
-        <div className="flex items-center gap-1 pr-1 border-r border-[var(--border-subtle)]">
+        <div className="flex shrink-0 items-center gap-1 border-r border-[var(--border-subtle)] pr-1">
           {DEFAULT_DRAWING_COLORS.map((swatch) => {
             const active = drawing.style.color.toLowerCase() === swatch.toLowerCase();
             return (
@@ -68,7 +81,9 @@ export function ObjectFloatingToolbar({
                 }
                 style={{ backgroundColor: swatch }}
                 className={`h-4 w-4 rounded-full border transition-transform ${
-                  active ? 'scale-110 border-[var(--accent-dark)] ring-1 ring-[var(--accent-dark)]/40' : 'border-black/15'
+                  active
+                    ? 'scale-110 border-[var(--accent-dark)] ring-1 ring-[var(--accent-dark)]/40'
+                    : 'border-black/15'
                 }`}
               />
             );
@@ -91,7 +106,7 @@ export function ObjectFloatingToolbar({
 
       {/* Line width */}
       {!isPositionOrOrder(drawing) && drawing.type !== 'text' && (
-        <div className="flex items-center gap-0.5 pr-1 border-r border-[var(--border-subtle)]">
+        <div className="flex shrink-0 items-center gap-0.5 border-r border-[var(--border-subtle)] pr-1">
           {LINE_WIDTHS.map((w) => {
             const active =
               drawing.type === 'fibonacci'
@@ -105,7 +120,11 @@ export function ObjectFloatingToolbar({
                 onClick={() =>
                   onUpdate((obj) =>
                     obj.type === 'fibonacci'
-                      ? { ...obj, fib: { ...obj.fib, lineWidth: w }, style: { ...obj.style, lineWidth: w } }
+                      ? {
+                          ...obj,
+                          fib: { ...obj.fib, lineWidth: w },
+                          style: { ...obj.style, lineWidth: w },
+                        }
                       : { ...obj, style: { ...obj.style, lineWidth: w } },
                   )
                 }
@@ -124,7 +143,7 @@ export function ObjectFloatingToolbar({
 
       {/* Line style */}
       {!isPositionOrOrder(drawing) && drawing.type !== 'text' && (
-        <div className="flex items-center gap-0.5 pr-1 border-r border-[var(--border-subtle)]">
+        <div className="flex shrink-0 items-center gap-0.5 border-r border-[var(--border-subtle)] pr-1">
           {LINE_STYLES.map((st) => {
             const active =
               drawing.type === 'fibonacci'
@@ -159,6 +178,56 @@ export function ObjectFloatingToolbar({
         </div>
       )}
 
+      {/* Extend Left / Right toggles for Trend Lines & Rays */}
+      {supportsExtend && (
+        <div className="flex shrink-0 items-center gap-0.5 border-r border-[var(--border-subtle)] pr-1">
+          <button
+            id="btn-extend-left"
+            type="button"
+            title="Extend Left"
+            aria-pressed={isExtLeft}
+            onClick={() =>
+              onUpdate((obj) =>
+                obj.type === 'trendline' || obj.type === 'ray'
+                  ? { ...obj, extendLeft: !Boolean(obj.extendLeft) }
+                  : obj,
+              )
+            }
+            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              isExtLeft
+                ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
+            }`}
+          >
+            Ext L
+          </button>
+          <button
+            id="btn-extend-right"
+            type="button"
+            title="Extend Right"
+            aria-pressed={isExtRight}
+            onClick={() =>
+              onUpdate((obj) => {
+                if (obj.type === 'trendline') {
+                  return { ...obj, extendRight: !Boolean(obj.extendRight) };
+                }
+                if (obj.type === 'ray') {
+                  return { ...obj, extendRight: !(obj.extendRight ?? true) };
+                }
+                return obj;
+              })
+            }
+            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              isExtRight
+                ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
+            }`}
+          >
+            Ext R
+          </button>
+        </div>
+      )}
+
       {/* Monochrome toggle for Fib / Positions / Orders */}
       {supportsMonochrome && (
         <button
@@ -176,7 +245,7 @@ export function ObjectFloatingToolbar({
               return obj;
             })
           }
-          className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap border transition-colors ${
+          className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
             isMono
               ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
               : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
@@ -194,7 +263,7 @@ export function ObjectFloatingToolbar({
           title="Settings"
           aria-label="Settings"
           onClick={onOpenSettings}
-          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-black/5"
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-black/5"
         >
           <Settings className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Settings</span>
@@ -207,7 +276,7 @@ export function ObjectFloatingToolbar({
         title="Clone"
         aria-label="Clone"
         onClick={onDuplicate}
-        className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
       >
         <Copy className="h-3.5 w-3.5" />
       </button>
@@ -218,7 +287,7 @@ export function ObjectFloatingToolbar({
         title={drawing.locked ? 'Unlock' : 'Lock'}
         aria-label={drawing.locked ? 'Unlock' : 'Lock'}
         onClick={() => onUpdate((obj) => ({ ...obj, locked: !obj.locked }))}
-        className={`flex h-6 w-6 items-center justify-center rounded transition-colors ${
+        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors ${
           drawing.locked
             ? 'bg-[var(--accent-dark)] text-white'
             : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -233,9 +302,20 @@ export function ObjectFloatingToolbar({
         title="Delete (Delete)"
         aria-label="Delete"
         onClick={onDelete}
-        className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[#b84a4a]"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[#b84a4a]"
       >
         <Trash2 className="h-3.5 w-3.5" />
+      </button>
+
+      <button
+        id="btn-object-save-exit"
+        type="button"
+        title="Save & Exit"
+        aria-label="Save & Exit"
+        onClick={onSaveAndExit}
+        className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-dark)] text-white transition-colors hover:bg-[var(--accent-dark-hover)]"
+      >
+        <Check className="h-3.5 w-3.5" />
       </button>
     </div>
   );

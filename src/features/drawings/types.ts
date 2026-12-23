@@ -84,11 +84,15 @@ interface DrawingBase {
 export interface TrendlineDrawing extends DrawingBase {
   type: 'trendline';
   points: [DrawingPoint, DrawingPoint];
+  extendLeft?: boolean;
+  extendRight?: boolean;
 }
 
 export interface RayDrawing extends DrawingBase {
   type: 'ray';
   points: [DrawingPoint, DrawingPoint];
+  extendLeft?: boolean;
+  extendRight?: boolean;
 }
 
 export interface HorizontalLineDrawing extends DrawingBase {

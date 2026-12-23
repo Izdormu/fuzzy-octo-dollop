@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
+import { X } from 'lucide-react';
 import type { Candle } from '../../types/market';
 import { formatPrice } from '../../utils/formatters';
 import {
@@ -17,6 +23,7 @@ import {
   type RiskConfig,
 } from './types';
 import {
+  clipRaySegmentToBounds,
   coordinateToPoint,
   countBarsBetween,
   extendRayToBounds,
@@ -71,7 +78,9 @@ interface ChartOverlayProps {
   onRemoveDrawing: (id: string) => void;
   onSelectDrawing: (id: string | null) => void;
   onFinishTool: () => void;
+  onCancelMode: () => void;
   onOpenSettings: (id: string) => void;
+  onDragStateChange: (dragging: boolean) => void;
 }
 
 type DragMode =
@@ -82,10 +91,24 @@ type DragMode =
   | { kind: 'pos_tp'; drawingId: string }
   | { kind: 'pos_left'; drawingId: string }
   | { kind: 'pos_right'; drawingId: string }
-  | { kind: 'pos_move'; drawingId: string; startTime: number; startPrice: number; original: PositionDrawing }
+  | {
+      kind: 'pos_move';
+      drawingId: string;
+      startTime: number;
+      startPrice: number;
+      original: PositionDrawing;
+    }
   | { kind: 'ord_entry'; drawingId: string }
   | { kind: 'ord_sl'; drawingId: string }
   | { kind: 'ord_tp'; drawingId: string };
+
+interface ActiveDrawPointer {
+  pointerId: number;
+  downX: number;
+  downY: number;
+  startPoint: DrawingPoint;
+  isSecondStage: boolean;
+}
 
 interface InlineTextEditorState {
   mode: 'create' | 'edit';
@@ -103,6 +126,35 @@ const SHORT_STROKE = '#b84a4a';
 const MONO_TP_FILL = 'rgba(20, 21, 23, 0.08)';
 const MONO_SL_FILL = 'rgba(20, 21, 23, 0.16)';
 const MONO_STROKE = '#1c1d1f';
+const DRAG_THRESHOLD_PX = 8;
+const HIT_LINE_WIDTH = 22;
+const HANDLE_HIT_RADIUS = 20;
+
+const TOOL_STATUS_LABELS: Record<Exclude<DrawingToolId, 'cursor'>, string> = {
+  trendline: 'Trend Line',
+  ray: 'Ray',
+  horizontal_line: 'Horizontal Line',
+  horizontal_ray: 'Horizontal Ray',
+  vertical_line: 'Vertical Line',
+  parallel_channel: 'Parallel Channel',
+  fibonacci: 'Fibonacci Retracement',
+  rectangle: 'Rectangle / Zone',
+  text: 'Text / Note',
+  measure: 'Measure Tool',
+  long_position: 'Long Position',
+  short_position: 'Short Position',
+  quick_order: 'Quick Order',
+};
+
+function isTwoPointTool(tool: DrawingToolId): boolean {
+  return (
+    tool === 'trendline' ||
+    tool === 'ray' ||
+    tool === 'fibonacci' ||
+    tool === 'rectangle' ||
+    tool === 'measure'
+  );
+}
 
 export function ChartOverlay({
   bridge,
@@ -123,12 +175,21 @@ export function ChartOverlay({
   onRemoveDrawing,
   onSelectDrawing,
   onFinishTool,
+  onCancelMode,
   onOpenSettings,
+  onDragStateChange,
 }: ChartOverlayProps) {
-  const { chart, series, candles, plotWidth, plotHeight, rightAxisWidth, bottomAxisHeight, viewportTick } =
-    bridge;
+  const {
+    chart,
+    series,
+    candles,
+    plotWidth,
+    plotHeight,
+    rightAxisWidth,
+    bottomAxisHeight,
+    viewportTick,
+  } = bridge;
 
-  // Trigger coordinate recomputation on every viewportTick.
   void viewportTick;
 
   const [draftPoints, setDraftPoints] = useState<DrawingPoint[]>([]);
@@ -137,46 +198,56 @@ export function ChartOverlay({
   const [textEditor, setTextEditor] = useState<InlineTextEditorState | null>(null);
 
   const dragRef = useRef<DragMode | null>(null);
+  const dragPointerIdRef = useRef<number | null>(null);
   const dragSnapshotRef = useRef<DrawingObject[] | null>(null);
   const dragDidMoveRef = useRef(false);
+  const drawPointerRef = useRef<ActiveDrawPointer | null>(null);
+  const lastTapRef = useRef<{ drawingId: string; time: number } | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
   const baseAsset = extractBaseAsset(symbol);
   const isDrawingMode = activeTool !== 'cursor' || pricePick !== null;
+  const isCoarsePointer =
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches) ||
+    plotWidth < 768;
 
   const coordApi: ChartCoordApi | null =
     chart && series && candles.length > 0 && plotWidth > 0 && plotHeight > 0
       ? { chart, series, candles, plotWidth, plotHeight }
       : null;
 
-  // Clear in-progress multi-click draft when active tool changes.
+  // Reset drafts whenever tool or pick request changes.
   useEffect(() => {
     setDraftPoints([]);
     setCursorPoint(null);
     setSnapCoord(null);
+    drawPointerRef.current = null;
   }, [activeTool, pricePick]);
 
-  // Autofocus inline text input when opened.
+  // Autofocus inline text editor.
   useEffect(() => {
     if (textEditor) {
       window.requestAnimationFrame(() => textInputRef.current?.focus());
     }
   }, [textEditor]);
 
-  // Cancel unfinished multi-click drawing on Escape.
+  // Cancel drafts on Escape.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDraftPoints([]);
         setTextEditor(null);
+        drawPointerRef.current = null;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Expose helper to finish inline text creation or editing.
+  // Commit inline text or rectangle label.
   const commitTextEditor = () => {
     if (!textEditor) return;
     const trimmed = textEditor.value.trim();
@@ -211,159 +282,10 @@ export function ChartOverlay({
     setTextEditor(null);
   };
 
-  // Global window pointer handlers for reliable dragging even outside SVG bounds.
-  useEffect(() => {
-    const handleWindowMove = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      const el = overlayRef.current;
-      if (!drag || !el || !coordApi) {
-        return;
-      }
-      const rect = el.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
-      if (!conv) return;
-
-      dragDidMoveRef.current = true;
-      setSnapCoord(conv.snappedCoord ?? null);
-      const pt = conv.point;
-
-      onUpdateDrawing(
-        drag.drawingId,
-        (obj) => {
-          if (drag.kind === 'point') {
-            if ('points' in obj) {
-              const nextPts = obj.points.slice();
-              nextPts[drag.pointIndex] = pt;
-              return { ...obj, points: nextPts } as DrawingObject;
-            }
-            if ('point' in obj) {
-              return { ...obj, point: pt } as DrawingObject;
-            }
-          }
-          if (drag.kind === 'move') {
-            const dt = pt.time - drag.startPoint.time;
-            const dp = pt.price - drag.startPoint.price;
-            const orig = drag.original;
-            if ('point' in orig && 'point' in obj) {
-              return {
-                ...obj,
-                point: { time: orig.point.time + dt, price: orig.point.price + dp },
-              } as DrawingObject;
-            }
-            if ('points' in orig && 'points' in obj) {
-              return {
-                ...obj,
-                points: orig.points.map((p) => ({ time: p.time + dt, price: p.price + dp })),
-              } as DrawingObject;
-            }
-          }
-          if (obj.type === 'long_position' || obj.type === 'short_position') {
-            if (drag.kind === 'pos_entry') {
-              const diff = pt.price - obj.entryPrice;
-              return { ...obj, entryPrice: pt.price, slPrice: obj.slPrice + diff, tpPrice: obj.tpPrice + diff };
-            }
-            if (drag.kind === 'pos_sl') return { ...obj, slPrice: pt.price };
-            if (drag.kind === 'pos_tp') return { ...obj, tpPrice: pt.price };
-            if (drag.kind === 'pos_left') {
-              return { ...obj, startTime: Math.min(pt.time, obj.endTime - inferBarIntervalSeconds(candles)) };
-            }
-            if (drag.kind === 'pos_right') {
-              return { ...obj, endTime: Math.max(pt.time, obj.startTime + inferBarIntervalSeconds(candles)) };
-            }
-            if (drag.kind === 'pos_move') {
-              const dt = pt.time - drag.startTime;
-              const dp = pt.price - drag.startPrice;
-              return {
-                ...obj,
-                startTime: drag.original.startTime + dt,
-                endTime: drag.original.endTime + dt,
-                entryPrice: drag.original.entryPrice + dp,
-                slPrice: drag.original.slPrice + dp,
-                tpPrice: drag.original.tpPrice + dp,
-              };
-            }
-          }
-          if (obj.type === 'graphical_order') {
-            if (drag.kind === 'ord_entry') return { ...obj, entryPrice: pt.price };
-            if (drag.kind === 'ord_sl') return { ...obj, slPrice: pt.price };
-            if (drag.kind === 'ord_tp') return { ...obj, tpPrice: pt.price };
-          }
-          return obj;
-        },
-        false,
-      );
-    };
-
-    const handleWindowUp = () => {
-      if (dragRef.current && dragDidMoveRef.current && dragSnapshotRef.current) {
-        onCommitHistorySnapshot(dragSnapshotRef.current);
-      }
-      dragRef.current = null;
-      dragSnapshotRef.current = null;
-      dragDidMoveRef.current = false;
-      setSnapCoord(null);
-    };
-
-    window.addEventListener('pointermove', handleWindowMove);
-    window.addEventListener('pointerup', handleWindowUp);
-    window.addEventListener('pointercancel', handleWindowUp);
-    return () => {
-      window.removeEventListener('pointermove', handleWindowMove);
-      window.removeEventListener('pointerup', handleWindowUp);
-      window.removeEventListener('pointercancel', handleWindowUp);
-    };
-  }, [coordApi, magnetEnabled, candles, onUpdateDrawing, onCommitHistorySnapshot]);
-
-  const startDrag = (mode: DragMode, e: ReactPointerEvent, obj: DrawingObject) => {
-    if (lockAll || obj.locked || isDrawingMode) {
-      return;
-    }
-    e.stopPropagation();
-    e.preventDefault();
-    onSelectDrawing(obj.id);
-    dragRef.current = mode;
-    dragSnapshotRef.current = JSON.parse(JSON.stringify(drawings)) as DrawingObject[];
-    dragDidMoveRef.current = false;
-  };
-
-  const handleOverlayPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!coordApi || !isDrawingMode) {
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
-    if (!conv) {
-      setCursorPoint(null);
-      setSnapCoord(null);
-      return;
-    }
-    setCursorPoint(conv.point);
-    setSnapCoord(conv.snappedCoord ?? null);
-  };
-
-  const handleOverlayClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+  // Finalize creation of 1-click / 2-point / 3-point tools.
+  const finalizeOnePointTool = (pt: DrawingPoint, x: number, y: number) => {
     if (!coordApi) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
 
-    // Cursor mode click on empty background deselects active object.
-    if (!isDrawingMode) {
-      if (e.target === e.currentTarget) {
-        onSelectDrawing(null);
-      }
-      return;
-    }
-
-    const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
-    if (!conv) return;
-    const pt = conv.point;
-
-    // OrdersPanel "Pick on chart" mode
     if (pricePick) {
       pricePick.onPick(pt.price, pt.time);
       return;
@@ -373,7 +295,6 @@ export function ChartOverlay({
     const visRange = getVisiblePriceRange(coordApi);
     const step = visRange ? visRange.span * 0.1 : pt.price * 0.015;
 
-    // 1-click tools
     if (activeTool === 'horizontal_line') {
       onAddDrawing({
         id: createDrawingId('hline'),
@@ -420,7 +341,7 @@ export function ChartOverlay({
       setTextEditor({
         mode: 'create',
         point: pt,
-        screen: { x: Math.min(x, plotWidth - 180), y: Math.min(y, plotHeight - 44) },
+        screen: { x: Math.min(x, Math.max(8, plotWidth - 184)), y: Math.min(y, Math.max(8, plotHeight - 44)) },
         value: '',
         target: 'text',
       });
@@ -446,7 +367,7 @@ export function ChartOverlay({
         monochrome: false,
         locked: false,
         visible: true,
-        style: { color: '#1c1d1f', lineWidth: 1, lineStyle: 'solid' },
+        style: { color: '#1c1d1f', lineWidth: 1.5, lineStyle: 'solid' },
         createdAt: Date.now(),
       });
       onFinishTool();
@@ -469,114 +390,458 @@ export function ChartOverlay({
         monochrome: false,
         locked: false,
         visible: true,
-        style: { color: '#1c1d1f', lineWidth: 1, lineStyle: 'solid' },
+        style: { color: '#1c1d1f', lineWidth: 1.5, lineStyle: 'solid' },
         createdAt: Date.now(),
       });
-      onFinishTool();
-      return;
-    }
-
-    // 2-click tools
-    if (
-      activeTool === 'trendline' ||
-      activeTool === 'ray' ||
-      activeTool === 'fibonacci' ||
-      activeTool === 'rectangle' ||
-      activeTool === 'measure'
-    ) {
-      if (draftPoints.length === 0) {
-        setDraftPoints([pt]);
-        return;
-      }
-      const p1 = draftPoints[0];
-      const p2 = pt;
-      if (activeTool === 'trendline') {
-        onAddDrawing({
-          id: createDrawingId('tl'),
-          type: 'trendline',
-          points: [p1, p2],
-          locked: false,
-          visible: true,
-          style: { color: '#141517', lineWidth: 2, lineStyle: 'solid' },
-          createdAt: Date.now(),
-        });
-      } else if (activeTool === 'ray') {
-        onAddDrawing({
-          id: createDrawingId('ray'),
-          type: 'ray',
-          points: [p1, p2],
-          locked: false,
-          visible: true,
-          style: { color: '#141517', lineWidth: 2, lineStyle: 'solid' },
-          createdAt: Date.now(),
-        });
-      } else if (activeTool === 'fibonacci') {
-        onAddDrawing({
-          id: createDrawingId('fib'),
-          type: 'fibonacci',
-          points: [p1, p2],
-          fib: cloneFibSettings(fibTemplate),
-          locked: false,
-          visible: true,
-          style: { color: '#4b5563', lineWidth: fibTemplate.lineWidth, lineStyle: fibTemplate.lineStyle },
-          createdAt: Date.now(),
-        });
-      } else if (activeTool === 'rectangle') {
-        onAddDrawing({
-          id: createDrawingId('rect'),
-          type: 'rectangle',
-          points: [p1, p2],
-          label: '',
-          locked: false,
-          visible: true,
-          style: { color: '#4b5563', lineWidth: 1, lineStyle: 'solid', fillOpacity: 0.14 },
-          createdAt: Date.now(),
-        });
-      } else if (activeTool === 'measure') {
-        onAddDrawing({
-          id: createDrawingId('msr'),
-          type: 'measure',
-          points: [p1, p2],
-          locked: false,
-          visible: true,
-          style: { color: '#1c1d1f', lineWidth: 1, lineStyle: 'dashed' },
-          createdAt: Date.now(),
-        });
-      }
-      setDraftPoints([]);
-      onFinishTool();
-      return;
-    }
-
-    // 3-click tool: Parallel Channel
-    if (activeTool === 'parallel_channel') {
-      if (draftPoints.length < 2) {
-        setDraftPoints([...draftPoints, pt]);
-        return;
-      }
-      const ch: ParallelChannelDrawing = {
-        id: createDrawingId('ch'),
-        type: 'parallel_channel',
-        points: [draftPoints[0], draftPoints[1], pt],
-        locked: false,
-        visible: true,
-        style: { color: '#4b5563', lineWidth: 1.5, lineStyle: 'solid', fillOpacity: 0.1 },
-        createdAt: Date.now(),
-      };
-      onAddDrawing(ch);
-      setDraftPoints([]);
       onFinishTool();
     }
   };
 
-  if (!coordApi || hideAll) {
+  const finalizeTwoPointTool = (p1: DrawingPoint, p2: DrawingPoint) => {
+    if (activeTool === 'trendline') {
+      onAddDrawing({
+        id: createDrawingId('tl'),
+        type: 'trendline',
+        points: [p1, p2],
+        extendLeft: false,
+        extendRight: false,
+        locked: false,
+        visible: true,
+        style: { color: '#141517', lineWidth: 2, lineStyle: 'solid' },
+        createdAt: Date.now(),
+      });
+    } else if (activeTool === 'ray') {
+      onAddDrawing({
+        id: createDrawingId('ray'),
+        type: 'ray',
+        points: [p1, p2],
+        extendLeft: false,
+        extendRight: true,
+        locked: false,
+        visible: true,
+        style: { color: '#141517', lineWidth: 2, lineStyle: 'solid' },
+        createdAt: Date.now(),
+      });
+    } else if (activeTool === 'fibonacci') {
+      onAddDrawing({
+        id: createDrawingId('fib'),
+        type: 'fibonacci',
+        points: [p1, p2],
+        fib: cloneFibSettings(fibTemplate),
+        locked: false,
+        visible: true,
+        style: {
+          color: '#4b5563',
+          lineWidth: fibTemplate.lineWidth,
+          lineStyle: fibTemplate.lineStyle,
+        },
+        createdAt: Date.now(),
+      });
+    } else if (activeTool === 'rectangle') {
+      onAddDrawing({
+        id: createDrawingId('rect'),
+        type: 'rectangle',
+        points: [p1, p2],
+        label: '',
+        locked: false,
+        visible: true,
+        style: { color: '#4b5563', lineWidth: 1, lineStyle: 'solid', fillOpacity: 0.14 },
+        createdAt: Date.now(),
+      });
+    } else if (activeTool === 'measure') {
+      onAddDrawing({
+        id: createDrawingId('msr'),
+        type: 'measure',
+        points: [p1, p2],
+        locked: false,
+        visible: true,
+        style: { color: '#1c1d1f', lineWidth: 1, lineStyle: 'dashed' },
+        createdAt: Date.now(),
+      });
+    }
+    setDraftPoints([]);
+    setCursorPoint(null);
+    setSnapCoord(null);
+    onFinishTool();
+  };
+
+  // Global window pointer handlers for object/handle dragging (always cleans up drag lock).
+  useEffect(() => {
+    const finishDrag = () => {
+      if (dragRef.current) {
+        if (dragDidMoveRef.current && dragSnapshotRef.current) {
+          onCommitHistorySnapshot(dragSnapshotRef.current);
+        }
+        dragRef.current = null;
+        dragPointerIdRef.current = null;
+        dragSnapshotRef.current = null;
+        dragDidMoveRef.current = false;
+        setSnapCoord(null);
+        onDragStateChange(false);
+      }
+    };
+
+    const handleWindowMove = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      const el = overlayRef.current;
+      if (!drag || !el || !coordApi) {
+        return;
+      }
+      if (dragPointerIdRef.current !== null && e.pointerId !== dragPointerIdRef.current) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
+      if (!conv) return;
+
+      dragDidMoveRef.current = true;
+      setSnapCoord(conv.snappedCoord ?? null);
+      const pt = conv.point;
+
+      onUpdateDrawing(
+        drag.drawingId,
+        (obj) => {
+          if (drag.kind === 'point') {
+            if ('points' in obj) {
+              const nextPts = obj.points.slice();
+              nextPts[drag.pointIndex] = pt;
+              return { ...obj, points: nextPts } as DrawingObject;
+            }
+            if ('point' in obj) {
+              return { ...obj, point: pt } as DrawingObject;
+            }
+          }
+          if (drag.kind === 'move') {
+            const dt = pt.time - drag.startPoint.time;
+            const dp = pt.price - drag.startPoint.price;
+            const orig = drag.original;
+            if ('point' in orig && 'point' in obj) {
+              return {
+                ...obj,
+                point: { time: orig.point.time + dt, price: orig.point.price + dp },
+              } as DrawingObject;
+            }
+            if ('points' in orig && 'points' in obj) {
+              return {
+                ...obj,
+                points: orig.points.map((p) => ({ time: p.time + dt, price: p.price + dp })),
+              } as DrawingObject;
+            }
+          }
+          if (obj.type === 'long_position' || obj.type === 'short_position') {
+            if (drag.kind === 'pos_entry') {
+              const diff = pt.price - obj.entryPrice;
+              return {
+                ...obj,
+                entryPrice: pt.price,
+                slPrice: obj.slPrice + diff,
+                tpPrice: obj.tpPrice + diff,
+              };
+            }
+            if (drag.kind === 'pos_sl') return { ...obj, slPrice: pt.price };
+            if (drag.kind === 'pos_tp') return { ...obj, tpPrice: pt.price };
+            if (drag.kind === 'pos_left') {
+              return {
+                ...obj,
+                startTime: Math.min(pt.time, obj.endTime - inferBarIntervalSeconds(candles)),
+              };
+            }
+            if (drag.kind === 'pos_right') {
+              return {
+                ...obj,
+                endTime: Math.max(pt.time, obj.startTime + inferBarIntervalSeconds(candles)),
+              };
+            }
+            if (drag.kind === 'pos_move') {
+              const dt = pt.time - drag.startTime;
+              const dp = pt.price - drag.startPrice;
+              return {
+                ...obj,
+                startTime: drag.original.startTime + dt,
+                endTime: drag.original.endTime + dt,
+                entryPrice: drag.original.entryPrice + dp,
+                slPrice: drag.original.slPrice + dp,
+                tpPrice: drag.original.tpPrice + dp,
+              };
+            }
+          }
+          if (obj.type === 'graphical_order') {
+            if (drag.kind === 'ord_entry') return { ...obj, entryPrice: pt.price };
+            if (drag.kind === 'ord_sl') return { ...obj, slPrice: pt.price };
+            if (drag.kind === 'ord_tp') return { ...obj, tpPrice: pt.price };
+          }
+          return obj;
+        },
+        false,
+      );
+    };
+
+    const handleWindowUp = (e: PointerEvent) => {
+      if (dragPointerIdRef.current !== null && e.pointerId !== dragPointerIdRef.current) {
+        return;
+      }
+      finishDrag();
+    };
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowUp);
+    window.addEventListener('pointercancel', handleWindowUp);
+    window.addEventListener('blur', finishDrag);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+      window.removeEventListener('pointercancel', handleWindowUp);
+      window.removeEventListener('blur', finishDrag);
+      if (dragRef.current) {
+        dragRef.current = null;
+        dragPointerIdRef.current = null;
+        onDragStateChange(false);
+      }
+    };
+  }, [coordApi, magnetEnabled, candles, onUpdateDrawing, onCommitHistorySnapshot, onDragStateChange]);
+
+  const startDrag = (mode: DragMode, e: ReactPointerEvent, obj: DrawingObject) => {
+    if (isDrawingMode) {
+      return;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    onSelectDrawing(obj.id);
+
+    // Support quick double-tap to open settings on touch devices.
+    const now = Date.now();
+    if (
+      lastTapRef.current &&
+      lastTapRef.current.drawingId === obj.id &&
+      now - lastTapRef.current.time < 320 &&
+      (obj.type === 'fibonacci' ||
+        obj.type === 'long_position' ||
+        obj.type === 'short_position' ||
+        obj.type === 'graphical_order' ||
+        obj.type === 'rectangle' ||
+        obj.type === 'text')
+    ) {
+      lastTapRef.current = null;
+      onOpenSettings(obj.id);
+      return;
+    }
+    lastTapRef.current = { drawingId: obj.id, time: now };
+
+    if (lockAll || obj.locked) {
+      return;
+    }
+
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointer capture.
+    }
+
+    dragRef.current = mode;
+    dragPointerIdRef.current = e.pointerId;
+    dragSnapshotRef.current = JSON.parse(JSON.stringify(drawings)) as DrawingObject[];
+    dragDidMoveRef.current = false;
+    onDragStateChange(true);
+  };
+
+  const getLocalPoint = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!coordApi) return null;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
+    if (!conv) return null;
+    return { x, y, ...conv };
+  };
+
+  // Unified Pointer Event handlers supporting BOTH press->drag->release AND tap 1->tap 2.
+  const handleOverlayPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!coordApi || !isDrawingMode) {
+      return;
+    }
+    // Ignore clicks on the cancel status banner inside the overlay.
+    if ((e.target as Element | null)?.closest('[data-drawing-keep-active="true"]')) {
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      return;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+
+    const local = getLocalPoint(e);
+    if (!local) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer capture failures.
+    }
+
+    setCursorPoint(local.point);
+    setSnapCoord(local.snappedCoord ?? null);
+
+    // 1-point tools & price picking complete on tap immediately on pointerdown/up cleanly.
+    if (
+      pricePick ||
+      activeTool === 'horizontal_line' ||
+      activeTool === 'horizontal_ray' ||
+      activeTool === 'vertical_line' ||
+      activeTool === 'text' ||
+      activeTool === 'long_position' ||
+      activeTool === 'short_position' ||
+      activeTool === 'quick_order'
+    ) {
+      drawPointerRef.current = {
+        pointerId: e.pointerId,
+        downX: local.x,
+        downY: local.y,
+        startPoint: local.point,
+        isSecondStage: false,
+      };
+      return;
+    }
+
+    // 2-point tools: either start first point or finalize on tap 2.
+    if (isTwoPointTool(activeTool)) {
+      if (draftPoints.length === 0) {
+        setDraftPoints([local.point]);
+        drawPointerRef.current = {
+          pointerId: e.pointerId,
+          downX: local.x,
+          downY: local.y,
+          startPoint: local.point,
+          isSecondStage: false,
+        };
+      } else {
+        drawPointerRef.current = {
+          pointerId: e.pointerId,
+          downX: local.x,
+          downY: local.y,
+          startPoint: local.point,
+          isSecondStage: true,
+        };
+      }
+      return;
+    }
+
+    // 3-point tool: parallel channel.
+    if (activeTool === 'parallel_channel') {
+      if (draftPoints.length === 0) {
+        setDraftPoints([local.point]);
+      }
+      drawPointerRef.current = {
+        pointerId: e.pointerId,
+        downX: local.x,
+        downY: local.y,
+        startPoint: local.point,
+        isSecondStage: draftPoints.length > 0,
+      };
+    }
+  };
+
+  const handleOverlayPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!coordApi || !isDrawingMode) {
+      return;
+    }
+    const local = getLocalPoint(e);
+    if (!local) {
+      setCursorPoint(null);
+      setSnapCoord(null);
+      return;
+    }
+    setCursorPoint(local.point);
+    setSnapCoord(local.snappedCoord ?? null);
+  };
+
+  const handleOverlayPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const active = drawPointerRef.current;
+    if (!active || active.pointerId !== e.pointerId) {
+      return;
+    }
+    drawPointerRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if capture already released.
+    }
+
+    e.stopPropagation();
+    const local = getLocalPoint(e);
+    const pt = local?.point ?? active.startPoint;
+    const upX = local?.x ?? active.downX;
+    const upY = local?.y ?? active.downY;
+    const dragDist = Math.hypot(upX - active.downX, upY - active.downY);
+
+    // 1-point tools & price pick
+    if (
+      pricePick ||
+      activeTool === 'horizontal_line' ||
+      activeTool === 'horizontal_ray' ||
+      activeTool === 'vertical_line' ||
+      activeTool === 'text' ||
+      activeTool === 'long_position' ||
+      activeTool === 'short_position' ||
+      activeTool === 'quick_order'
+    ) {
+      finalizeOnePointTool(pt, upX, upY);
+      return;
+    }
+
+    // 2-point tools: drag (>8px) finishes in one gesture; short tap waits for tap 2.
+    if (isTwoPointTool(activeTool)) {
+      if (active.isSecondStage && draftPoints.length >= 1) {
+        finalizeTwoPointTool(draftPoints[0], pt);
+      } else if (dragDist > DRAG_THRESHOLD_PX) {
+        finalizeTwoPointTool(active.startPoint, pt);
+      } else {
+        setDraftPoints([active.startPoint]);
+      }
+      return;
+    }
+
+    // 3-point tool: parallel channel
+    if (activeTool === 'parallel_channel') {
+      if (draftPoints.length === 1) {
+        if (dragDist > DRAG_THRESHOLD_PX) {
+          setDraftPoints([draftPoints[0], pt]);
+        }
+      } else if (draftPoints.length === 2) {
+        const ch: ParallelChannelDrawing = {
+          id: createDrawingId('ch'),
+          type: 'parallel_channel',
+          points: [draftPoints[0], draftPoints[1], pt],
+          locked: false,
+          visible: true,
+          style: { color: '#4b5563', lineWidth: 1.5, lineStyle: 'solid', fillOpacity: 0.1 },
+          createdAt: Date.now(),
+        };
+        onAddDrawing(ch);
+        setDraftPoints([]);
+        setCursorPoint(null);
+        setSnapCoord(null);
+        onFinishTool();
+      }
+    }
+  };
+
+  const handleOverlayPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (drawPointerRef.current?.pointerId === e.pointerId) {
+      drawPointerRef.current = null;
+    }
+    setSnapCoord(null);
+  };
+
+  if (!coordApi) {
     return null;
   }
 
-  const visibleDrawings = drawings.filter((d) => d.visible);
-  const handleRadius = 4.5;
+  const visibleDrawings = hideAll ? [] : drawings.filter((d) => d.visible);
+  const visibleHandleRadius = isCoarsePointer ? 6 : 4.5;
 
-  // Collect axis badges to render cleanly in the right Y-axis and bottom X-axis strips.
+  // Axis badges rendered cleanly in the right Y-axis and bottom X-axis strips.
   const yBadges: Array<{ id: string; y: number; text: string; bg: string; fg: string }> = [];
   const xBadges: Array<{ id: string; x: number; text: string; bg: string; fg: string }> = [];
 
@@ -602,6 +867,19 @@ export function ChartOverlay({
           bg: d.style.color || '#4b5563',
           fg: '#ffffff',
         });
+      }
+    } else if (d.type === 'long_position' || d.type === 'short_position') {
+      if (d.id === selectedId) {
+        const yEntry = priceToCoordinate(d.entryPrice, coordApi);
+        if (yEntry !== null && yEntry >= 0 && yEntry <= plotHeight) {
+          yBadges.push({
+            id: `${d.id}_pos_e`,
+            y: yEntry,
+            text: formatPrice(d.entryPrice, precision),
+            bg: '#1c1d1f',
+            fg: '#ffffff',
+          });
+        }
       }
     } else if (d.type === 'graphical_order') {
       const isLong = d.side === 'long';
@@ -649,94 +927,92 @@ export function ChartOverlay({
     onPointerDown: (e: ReactPointerEvent) => void,
     cursor = 'move',
   ) => (
-    <circle
-      key={key}
-      cx={cx}
-      cy={cy}
-      r={handleRadius}
-      fill="#ffffff"
-      stroke="#1c1d1f"
-      strokeWidth={1.5}
-      style={{ pointerEvents: 'auto', cursor }}
-      onPointerDown={onPointerDown}
-    />
+    <g key={key} data-drawing-interactive="true">
+      <circle
+        cx={cx}
+        cy={cy}
+        r={HANDLE_HIT_RADIUS}
+        fill="transparent"
+        data-drawing-interactive="true"
+        style={{ pointerEvents: 'auto', cursor, touchAction: 'none' }}
+        onPointerDown={onPointerDown}
+      />
+      <circle
+        cx={cx}
+        cy={cy}
+        r={visibleHandleRadius}
+        fill="#ffffff"
+        stroke="#1c1d1f"
+        strokeWidth={1.5}
+        style={{ pointerEvents: 'none' }}
+      />
+    </g>
   );
+
+  const getStartPointFromEvent = (e: ReactPointerEvent, fallback: DrawingPoint): DrawingPoint => {
+    const rect = overlayRef.current?.getBoundingClientRect();
+    if (!rect) return fallback;
+    return coordinateToPoint(e.clientX - rect.left, e.clientY - rect.top, coordApi, false)?.point ?? fallback;
+  };
 
   const renderDrawing = (d: DrawingObject) => {
     const isSelected = d.id === selectedId;
     const isLocked = lockAll || d.locked;
     const dash = getLineDashArray(d.style.lineStyle, d.style.lineWidth);
-    const interactiveStyle = { pointerEvents: 'auto' as const, cursor: isLocked ? 'default' : 'move' };
-    const hitStrokeStyle = { pointerEvents: 'stroke' as const, cursor: isLocked ? 'default' : 'pointer' };
-
-    const handleSelect = (e: ReactMouseEvent) => {
-      if (isDrawingMode) return;
-      e.stopPropagation();
-      onSelectDrawing(d.id);
+    const interactiveStyle = {
+      pointerEvents: 'auto' as const,
+      cursor: isLocked ? 'default' : 'move',
+      touchAction: 'none' as const,
+    };
+    const hitStrokeStyle = {
+      pointerEvents: 'stroke' as const,
+      cursor: isLocked ? 'default' : 'pointer',
+      touchAction: 'none' as const,
     };
 
-    if (d.type === 'trendline') {
+    if (d.type === 'trendline' || d.type === 'ray') {
       const p1 = pointToCoordinate(d.points[0], coordApi);
       const p2 = pointToCoordinate(d.points[1], coordApi);
       if (!p1 || !p2) return null;
-      return (
-        <g key={d.id} onClick={handleSelect}>
-          <line
-            x1={p1.x}
-            y1={p1.y}
-            x2={p2.x}
-            y2={p2.y}
-            stroke="transparent"
-            strokeWidth={12}
-            style={hitStrokeStyle}
-            onPointerDown={(e) =>
-              startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
-            }
-          />
-          <line
-            x1={p1.x}
-            y1={p1.y}
-            x2={p2.x}
-            y2={p2.y}
-            stroke={d.style.color}
-            strokeWidth={d.style.lineWidth}
-            strokeDasharray={dash}
-            style={{ pointerEvents: 'none' }}
-          />
-          {isSelected && !isLocked && (
-            <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
-            </>
-          )}
-        </g>
+      const extLeft = Boolean(d.extendLeft);
+      const extRight = d.type === 'ray' ? (d.extendRight ?? true) : Boolean(d.extendRight);
+      const { start, end } = clipRaySegmentToBounds(
+        p1,
+        p2,
+        plotWidth,
+        plotHeight,
+        extLeft,
+        extRight,
       );
-    }
-
-    if (d.type === 'ray') {
-      const p1 = pointToCoordinate(d.points[0], coordApi);
-      const p2 = pointToCoordinate(d.points[1], coordApi);
-      if (!p1 || !p2) return null;
-      const far = extendRayToBounds(p1, p2, plotWidth, plotHeight);
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <line
-            x1={p1.x}
-            y1={p1.y}
-            x2={far.x}
-            y2={far.y}
+            x1={start.x}
+            y1={start.y}
+            x2={end.x}
+            y2={end.y}
             stroke="transparent"
-            strokeWidth={12}
+            strokeWidth={HIT_LINE_WIDTH}
+            data-drawing-interactive="true"
             style={hitStrokeStyle}
             onPointerDown={(e) =>
-              startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+              startDrag(
+                {
+                  kind: 'move',
+                  drawingId: d.id,
+                  startPoint: getStartPointFromEvent(e, d.points[0]),
+                  original: d,
+                },
+                e,
+                d,
+              )
             }
           />
           <line
-            x1={p1.x}
-            y1={p1.y}
-            x2={far.x}
-            y2={far.y}
+            x1={start.x}
+            y1={start.y}
+            x2={end.x}
+            y2={end.y}
             stroke={d.style.color}
             strokeWidth={d.style.lineWidth}
             strokeDasharray={dash}
@@ -744,8 +1020,12 @@ export function ChartOverlay({
           />
           {isSelected && !isLocked && (
             <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
+              {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              )}
+              {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+              )}
             </>
           )}
         </g>
@@ -756,18 +1036,17 @@ export function ChartOverlay({
       const y = priceToCoordinate(d.point.price, coordApi);
       if (y === null) return null;
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <line
             x1={0}
             y1={y}
             x2={plotWidth}
             y2={y}
             stroke="transparent"
-            strokeWidth={12}
-            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize' }}
-            onPointerDown={(e) =>
-              startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d)
-            }
+            strokeWidth={HIT_LINE_WIDTH}
+            data-drawing-interactive="true"
+            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
+            onPointerDown={(e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d)}
           />
           <line
             x1={0}
@@ -779,7 +1058,15 @@ export function ChartOverlay({
             strokeDasharray={dash}
             style={{ pointerEvents: 'none' }}
           />
-          {isSelected && !isLocked && renderHandle(plotWidth * 0.5, y, 'hc', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d), 'ns-resize')}
+          {isSelected &&
+            !isLocked &&
+            renderHandle(
+              plotWidth * 0.5,
+              y,
+              'hc',
+              (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              'ns-resize',
+            )}
         </g>
       );
     }
@@ -788,14 +1075,15 @@ export function ChartOverlay({
       const p = pointToCoordinate(d.point, coordApi);
       if (!p) return null;
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <line
             x1={p.x}
             y1={p.y}
             x2={plotWidth}
             y2={p.y}
             stroke="transparent"
-            strokeWidth={12}
+            strokeWidth={HIT_LINE_WIDTH}
+            data-drawing-interactive="true"
             style={hitStrokeStyle}
             onPointerDown={(e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d)}
           />
@@ -809,7 +1097,11 @@ export function ChartOverlay({
             strokeDasharray={dash}
             style={{ pointerEvents: 'none' }}
           />
-          {isSelected && !isLocked && renderHandle(p.x, p.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
+          {isSelected &&
+            !isLocked &&
+            renderHandle(p.x, p.y, 'h1', (e) =>
+              startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+            )}
         </g>
       );
     }
@@ -818,15 +1110,16 @@ export function ChartOverlay({
       const x = timeToCoordinate(d.point.time, coordApi);
       if (x === null) return null;
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <line
             x1={x}
             y1={0}
             x2={x}
             y2={plotHeight}
             stroke="transparent"
-            strokeWidth={12}
-            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ew-resize' }}
+            strokeWidth={HIT_LINE_WIDTH}
+            data-drawing-interactive="true"
+            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ew-resize', touchAction: 'none' }}
             onPointerDown={(e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d)}
           />
           <line
@@ -839,7 +1132,15 @@ export function ChartOverlay({
             strokeDasharray={dash}
             style={{ pointerEvents: 'none' }}
           />
-          {isSelected && !isLocked && renderHandle(x, plotHeight * 0.5, 'hc', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d), 'ew-resize')}
+          {isSelected &&
+            !isLocked &&
+            renderHandle(
+              x,
+              plotHeight * 0.5,
+              'hc',
+              (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              'ew-resize',
+            )}
         </g>
       );
     }
@@ -849,25 +1150,33 @@ export function ChartOverlay({
       const p2 = pointToCoordinate(d.points[1], coordApi);
       const p3 = pointToCoordinate(d.points[2], coordApi);
       if (!p1 || !p2 || !p3) return null;
-      // Offset parallel boundary using vertical difference at p3 projected onto baseline.
       const baseSpanX = p2.x - p1.x;
       const t = Math.abs(baseSpanX) > 0.001 ? (p3.x - p1.x) / baseSpanX : 0.5;
-      const baseAtP3Y = p1.y + (p2.y - p1.y) * t;
-      const dy = p3.y - baseAtP3Y;
+      const dy = p3.y - (p1.y + (p2.y - p1.y) * t);
       const q1 = { x: p1.x, y: p1.y + dy };
       const q2 = { x: p2.x, y: p2.y + dy };
       const poly = `${p1.x},${p1.y} ${p2.x},${p2.y} ${q2.x},${q2.y} ${q1.x},${q1.y}`;
       const mid1 = { x: p1.x, y: p1.y + dy / 2 };
       const mid2 = { x: p2.x, y: p2.y + dy / 2 };
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <polygon
             points={poly}
             fill={d.style.color}
             fillOpacity={d.style.fillOpacity ?? 0.1}
+            data-drawing-interactive="true"
             style={interactiveStyle}
             onPointerDown={(e) =>
-              startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+              startDrag(
+                {
+                  kind: 'move',
+                  drawingId: d.id,
+                  startPoint: getStartPointFromEvent(e, d.points[0]),
+                  original: d,
+                },
+                e,
+                d,
+              )
             }
           />
           <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={d.style.color} strokeWidth={d.style.lineWidth} strokeDasharray={dash} style={{ pointerEvents: 'none' }} />
@@ -875,9 +1184,19 @@ export function ChartOverlay({
           <line x1={mid1.x} y1={mid1.y} x2={mid2.x} y2={mid2.y} stroke={d.style.color} strokeWidth={1} strokeDasharray="4 4" opacity={0.55} style={{ pointerEvents: 'none' }} />
           {isSelected && !isLocked && (
             <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
-              {renderHandle(p3.x, p3.y, 'h3', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 2 }, e, d), 'ns-resize')}
+              {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              )}
+              {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+              )}
+              {renderHandle(
+                p3.x,
+                p3.y,
+                'h3',
+                (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 2 }, e, d),
+                'ns-resize',
+              )}
             </>
           )}
         </g>
@@ -923,15 +1242,7 @@ export function ChartOverlay({
         d.fib.labelAlign === 'left' ? 'start' : d.fib.labelAlign === 'right' ? 'end' : 'middle';
 
       return (
-        <g
-          key={d.id}
-          onClick={handleSelect}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            onOpenSettings(d.id);
-          }}
-        >
-          {/* Band fills between consecutive enabled levels */}
+        <g key={d.id} data-drawing-interactive="true">
           {d.fib.fillOpacity > 0 &&
             renderedLevels.slice(0, -1).map((lvl, idx) => {
               const nextLvl = renderedLevels[idx + 1];
@@ -946,15 +1257,24 @@ export function ChartOverlay({
                   height={bandH}
                   fill={lvl.color}
                   fillOpacity={idx % 2 === 0 ? d.fib.fillOpacity : d.fib.fillOpacity * 0.55}
-                  style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'pointer' }}
+                  data-drawing-interactive="true"
+                  style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'pointer', touchAction: 'none' }}
                   onPointerDown={(e) =>
-                    startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+                    startDrag(
+                      {
+                        kind: 'move',
+                        drawingId: d.id,
+                        startPoint: getStartPointFromEvent(e, d.points[0]),
+                        original: d,
+                      },
+                      e,
+                      d,
+                    )
                   }
                 />
               );
             })}
 
-          {/* Baseline diagonal */}
           <line
             x1={p1.x}
             y1={p1.y}
@@ -967,7 +1287,6 @@ export function ChartOverlay({
             style={{ pointerEvents: 'none' }}
           />
 
-          {/* Horizontal Fib level lines & labels */}
           {renderedLevels.map((lvl) => {
             const parts: string[] = [];
             if (d.fib.showRatio) parts.push(String(lvl.ratio));
@@ -981,10 +1300,20 @@ export function ChartOverlay({
                   x2={xEnd}
                   y2={lvl.y}
                   stroke="transparent"
-                  strokeWidth={8}
+                  strokeWidth={HIT_LINE_WIDTH}
+                  data-drawing-interactive="true"
                   style={hitStrokeStyle}
                   onPointerDown={(e) =>
-                    startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+                    startDrag(
+                      {
+                        kind: 'move',
+                        drawingId: d.id,
+                        startPoint: getStartPointFromEvent(e, d.points[0]),
+                        original: d,
+                      },
+                      e,
+                      d,
+                    )
                   }
                 />
                 <line
@@ -1016,8 +1345,12 @@ export function ChartOverlay({
 
           {isSelected && !isLocked && (
             <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
+              {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              )}
+              {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+              )}
             </>
           )}
         </g>
@@ -1033,23 +1366,7 @@ export function ChartOverlay({
       const w = Math.abs(p2.x - p1.x);
       const h = Math.abs(p2.y - p1.y);
       return (
-        <g
-          key={d.id}
-          onClick={handleSelect}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            if (!isLocked) {
-              setTextEditor({
-                mode: 'edit',
-                drawingId: d.id,
-                point: d.points[0],
-                screen: { x: x + 8, y: y + h / 2 - 14 },
-                value: d.label,
-                target: 'rectangle_label',
-              });
-            }
-          }}
-        >
+        <g key={d.id} data-drawing-interactive="true">
           <rect
             x={x}
             y={y}
@@ -1060,9 +1377,19 @@ export function ChartOverlay({
             stroke={d.style.color}
             strokeWidth={d.style.lineWidth}
             strokeDasharray={dash}
+            data-drawing-interactive="true"
             style={interactiveStyle}
             onPointerDown={(e) =>
-              startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+              startDrag(
+                {
+                  kind: 'move',
+                  drawingId: d.id,
+                  startPoint: getStartPointFromEvent(e, d.points[0]),
+                  original: d,
+                },
+                e,
+                d,
+              )
             }
           />
           {d.label && (
@@ -1081,8 +1408,12 @@ export function ChartOverlay({
           )}
           {isSelected && !isLocked && (
             <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
+              {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              )}
+              {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+              )}
             </>
           )}
         </g>
@@ -1093,30 +1424,20 @@ export function ChartOverlay({
       const p = pointToCoordinate(d.point, coordApi);
       if (!p) return null;
       return (
-        <g
-          key={d.id}
-          onClick={handleSelect}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            if (!isLocked) {
-              setTextEditor({
-                mode: 'edit',
-                drawingId: d.id,
-                point: d.point,
-                screen: { x: p.x, y: p.y - 12 },
-                value: d.text,
-                target: 'text',
-              });
-            }
-          }}
-        >
+        <g key={d.id} data-drawing-interactive="true">
           <text
             x={p.x}
             y={p.y}
             fill={d.style.color}
             fontSize={d.fontSize}
             fontWeight={600}
-            style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'move', userSelect: 'none' }}
+            data-drawing-interactive="true"
+            style={{
+              pointerEvents: 'auto',
+              cursor: isLocked ? 'default' : 'move',
+              userSelect: 'none',
+              touchAction: 'none',
+            }}
             onPointerDown={(e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d)}
           >
             {d.text}
@@ -1143,11 +1464,12 @@ export function ChartOverlay({
       const isUp = deltaPrice >= 0;
       const fill = isUp ? 'rgba(46, 204, 113, 0.14)' : 'rgba(229, 115, 115, 0.16)';
       const stroke = isUp ? '#1f8a5b' : '#b84a4a';
-      const labelY = isUp ? y - 6 : y + h + 28;
+      const labelY = isUp ? Math.max(26, y - 6) : Math.min(plotHeight - 4, y + h + 28);
       const measureLabel = `${deltaPrice >= 0 ? '+' : ''}${formatPrice(deltaPrice, precision)} (${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(2)}%) · ${bars}b · ${duration}`;
       const pillWidth = Math.max(152, Math.ceil(measureLabel.length * 6.1 + 18));
+      const clampedLabelX = Math.max(pillWidth / 2 + 4, Math.min(plotWidth - pillWidth / 2 - 4, x + w / 2));
       return (
-        <g key={d.id} onClick={handleSelect}>
+        <g key={d.id} data-drawing-interactive="true">
           <rect
             x={x}
             y={y}
@@ -1157,12 +1479,22 @@ export function ChartOverlay({
             stroke={stroke}
             strokeWidth={1}
             strokeDasharray="4 3"
+            data-drawing-interactive="true"
             style={interactiveStyle}
             onPointerDown={(e) =>
-              startDrag({ kind: 'move', drawingId: d.id, startPoint: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point ?? d.points[0], original: d }, e, d)
+              startDrag(
+                {
+                  kind: 'move',
+                  drawingId: d.id,
+                  startPoint: getStartPointFromEvent(e, d.points[0]),
+                  original: d,
+                },
+                e,
+                d,
+              )
             }
           />
-          <g transform={`translate(${x + w / 2}, ${labelY})`} style={{ pointerEvents: 'none' }}>
+          <g transform={`translate(${clampedLabelX}, ${labelY})`} style={{ pointerEvents: 'none' }}>
             <rect x={-pillWidth / 2} y={-24} width={pillWidth} height={24} rx={4} fill="#1c1d1f" />
             <text
               x={0}
@@ -1178,8 +1510,12 @@ export function ChartOverlay({
           </g>
           {isSelected && !isLocked && (
             <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d))}
-              {renderHandle(p2.x, p2.y, 'h2', (e) => startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d))}
+              {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+              )}
+              {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+              )}
             </>
           )}
         </g>
@@ -1203,6 +1539,7 @@ export function ChartOverlay({
       const tpH = Math.max(1, Math.abs(yTp - yEntry));
       const slTop = Math.min(yEntry, ySl);
       const slH = Math.max(1, Math.abs(ySl - yEntry));
+      const boxTop = Math.min(tpTop, slTop);
 
       const tpFill = d.monochrome ? MONO_TP_FILL : LONG_FILL;
       const tpStroke = d.monochrome ? MONO_STROKE : LONG_STROKE;
@@ -1220,16 +1557,40 @@ export function ChartOverlay({
       const tpLabel = `TP: ${m.tpDistancePct !== null ? `${m.tpDistancePct >= 0 ? '+' : ''}${m.tpDistancePct.toFixed(2)}%` : '—'}${m.netProfitUsd !== null ? ` (${formatUsd(m.netProfitUsd, true)})` : ''}`;
       const slLabel = `SL: ${m.slDistancePct !== null ? `${m.slDistancePct >= 0 ? '+' : ''}${m.slDistancePct.toFixed(2)}%` : '—'}${m.netLossUsd !== null ? ` (${formatUsd(-m.netLossUsd, true)})` : ''}`;
       const entryLabel = `Entry: ${formatPrice(d.entryPrice, precision)} | R:R ${m.riskReward !== null ? m.riskReward.toFixed(2) : '—'} | Size: ${m.positionQty !== null ? `${formatQty(m.positionQty)} ${baseAsset}` : '—'}`;
+      const pillW = Math.max(196, Math.ceil(entryLabel.length * 5.75 + 18));
+      const pillH = 18;
+
+      // Always keep the Entry/R:R/Size pill ABOVE the box — never on the Entry divider line.
+      let pillLeft = Math.max(6, Math.min(plotWidth - pillW - 6, leftX + width / 2 - pillW / 2));
+      let pillTop = boxTop - pillH - 7;
+      if (pillTop < 4) {
+        pillTop = 4;
+        if (leftX - pillW - 8 >= 6) {
+          pillLeft = leftX - pillW - 8;
+        } else if (leftX + width + 8 + pillW <= plotWidth - 6) {
+          pillLeft = leftX + width + 8;
+        } else {
+          pillLeft = 6;
+        }
+      }
+
+      const startPosMove = (e: ReactPointerEvent) => {
+        const sp = getStartPointFromEvent(e, { time: d.startTime, price: d.entryPrice });
+        startDrag(
+          {
+            kind: 'pos_move',
+            drawingId: d.id,
+            startTime: sp.time,
+            startPrice: sp.price,
+            original: d,
+          },
+          e,
+          d,
+        );
+      };
 
       return (
-        <g
-          key={d.id}
-          onClick={handleSelect}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            onOpenSettings(d.id);
-          }}
-        >
+        <g key={d.id} data-drawing-interactive="true">
           {/* TP zone */}
           <rect
             x={leftX}
@@ -1239,16 +1600,9 @@ export function ChartOverlay({
             fill={tpFill}
             stroke={tpStroke}
             strokeWidth={isSelected ? 1.5 : 1}
+            data-drawing-interactive="true"
             style={interactiveStyle}
-            onPointerDown={(e) =>
-              startDrag({
-                kind: 'pos_move',
-                drawingId: d.id,
-                startTime: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point.time ?? d.startTime,
-                startPrice: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point.price ?? d.entryPrice,
-                original: d,
-              }, e, d)
-            }
+            onPointerDown={startPosMove}
           />
           {/* SL zone */}
           <rect
@@ -1259,60 +1613,77 @@ export function ChartOverlay({
             fill={slFill}
             stroke={slStroke}
             strokeWidth={isSelected ? 1.5 : 1}
+            data-drawing-interactive="true"
             style={interactiveStyle}
-            onPointerDown={(e) =>
-              startDrag({
-                kind: 'pos_move',
-                drawingId: d.id,
-                startTime: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point.time ?? d.startTime,
-                startPrice: coordinateToPoint(e.clientX - (overlayRef.current?.getBoundingClientRect().left ?? 0), e.clientY - (overlayRef.current?.getBoundingClientRect().top ?? 0), coordApi, false)?.point.price ?? d.entryPrice,
-                original: d,
-              }, e, d)
-            }
+            onPointerDown={startPosMove}
           />
-          {/* Entry line */}
-          <line x1={leftX} y1={yEntry} x2={leftX + width} y2={yEntry} stroke="#1c1d1f" strokeWidth={1.5} style={{ pointerEvents: 'none' }} />
+          {/* Clean, unobstructed Entry divider line */}
+          <line
+            x1={leftX}
+            y1={yEntry}
+            x2={leftX + width}
+            y2={yEntry}
+            stroke="#1c1d1f"
+            strokeWidth={1.75}
+            style={{ pointerEvents: 'none' }}
+          />
+          {/* Draggable hit band for Entry */}
+          <line
+            x1={leftX}
+            y1={yEntry}
+            x2={leftX + width}
+            y2={yEntry}
+            stroke="transparent"
+            strokeWidth={12}
+            data-drawing-interactive="true"
+            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
+            onPointerDown={(e) => startDrag({ kind: 'pos_entry', drawingId: d.id }, e, d)}
+          />
 
-          {/* Compact pill labels */}
-          <text
-            x={leftX + width / 2}
-            y={tpTop + 12}
-            fill={d.monochrome ? '#141517' : '#145c3c'}
-            fontSize={10}
-            fontWeight={700}
-            textAnchor="middle"
-            style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}
-          >
-            {tpLabel}
-          </text>
-          <text
-            x={leftX + width / 2}
-            y={slTop + slH - 5}
-            fill={d.monochrome ? '#141517' : '#8a2d2d'}
-            fontSize={10}
-            fontWeight={700}
-            textAnchor="middle"
-            style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}
-          >
-            {slLabel}
-          </text>
-          <g transform={`translate(${leftX + width / 2}, ${yEntry})`} style={{ pointerEvents: 'none' }}>
-            <rect
-              x={-Math.max(196, Math.ceil(entryLabel.length * 5.6 + 16)) / 2}
-              y={-9}
-              width={Math.max(196, Math.ceil(entryLabel.length * 5.6 + 16))}
-              height={18}
-              rx={3}
-              fill="#1c1d1f"
-            />
+          {/* TP & SL zone labels kept cleanly away from the Entry boundary */}
+          {tpH >= 20 && (
             <text
-              x={0}
-              y={3}
+              x={leftX + width / 2}
+              y={d.side === 'long' ? tpTop + 13 : tpTop + tpH - 6}
+              fill={d.monochrome ? '#141517' : '#145c3c'}
+              fontSize={10}
+              fontWeight={700}
+              textAnchor="middle"
+              style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {tpLabel}
+            </text>
+          )}
+          {slH >= 20 && (
+            <text
+              x={leftX + width / 2}
+              y={d.side === 'long' ? slTop + slH - 6 : slTop + 13}
+              fill={d.monochrome ? '#141517' : '#8a2d2d'}
+              fontSize={10}
+              fontWeight={700}
+              textAnchor="middle"
+              style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {slLabel}
+            </text>
+          )}
+
+          {/* Info pill strictly ABOVE the position box */}
+          <g
+            transform={`translate(${pillLeft}, ${pillTop})`}
+            data-drawing-interactive="true"
+            style={interactiveStyle}
+            onPointerDown={startPosMove}
+          >
+            <rect x={0} y={0} width={pillW} height={pillH} rx={4} fill="#1c1d1f" />
+            <text
+              x={pillW / 2}
+              y={12}
               fill="#ffffff"
               fontSize={9.5}
               fontWeight={600}
               textAnchor="middle"
-              style={{ fontVariantNumeric: 'tabular-nums' }}
+              style={{ fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' }}
             >
               {entryLabel}
             </text>
@@ -1320,8 +1691,8 @@ export function ChartOverlay({
 
           {(m.slInvalid || m.tpInvalid) && (
             <text
-              x={leftX + 4}
-              y={Math.min(tpTop, slTop) - 4}
+              x={pillLeft}
+              y={Math.max(12, pillTop - 4)}
               fill="#b84a4a"
               fontSize={10}
               fontWeight={700}
@@ -1333,10 +1704,34 @@ export function ChartOverlay({
 
           {isSelected && !isLocked && (
             <>
-              {renderHandle(leftX + width / 2, yTp, 'tp', (e) => startDrag({ kind: 'pos_tp', drawingId: d.id }, e, d), 'ns-resize')}
-              {renderHandle(leftX + width / 2, ySl, 'sl', (e) => startDrag({ kind: 'pos_sl', drawingId: d.id }, e, d), 'ns-resize')}
-              {renderHandle(leftX, tpTop + tpH / 2, 'l', (e) => startDrag({ kind: 'pos_left', drawingId: d.id }, e, d), 'ew-resize')}
-              {renderHandle(leftX + width, tpTop + tpH / 2, 'r', (e) => startDrag({ kind: 'pos_right', drawingId: d.id }, e, d), 'ew-resize')}
+              {renderHandle(
+                leftX + width / 2,
+                yTp,
+                'tp',
+                (e) => startDrag({ kind: 'pos_tp', drawingId: d.id }, e, d),
+                'ns-resize',
+              )}
+              {renderHandle(
+                leftX + width / 2,
+                ySl,
+                'sl',
+                (e) => startDrag({ kind: 'pos_sl', drawingId: d.id }, e, d),
+                'ns-resize',
+              )}
+              {renderHandle(
+                leftX,
+                tpTop + tpH / 2,
+                'l',
+                (e) => startDrag({ kind: 'pos_left', drawingId: d.id }, e, d),
+                'ew-resize',
+              )}
+              {renderHandle(
+                leftX + width,
+                tpTop + tpH / 2,
+                'r',
+                (e) => startDrag({ kind: 'pos_right', drawingId: d.id }, e, d),
+                'ew-resize',
+              )}
             </>
           )}
         </g>
@@ -1375,14 +1770,7 @@ export function ChartOverlay({
       const yTp = d.tpPrice !== null ? priceToCoordinate(d.tpPrice, coordApi) : null;
 
       return (
-        <g
-          key={d.id}
-          onClick={handleSelect}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            onOpenSettings(d.id);
-          }}
-        >
+        <g key={d.id} data-drawing-interactive="true">
           {/* SL Line */}
           {ySl !== null && d.slPrice !== null && (
             <g>
@@ -1392,14 +1780,20 @@ export function ChartOverlay({
                 x2={plotWidth}
                 y2={ySl}
                 stroke="transparent"
-                strokeWidth={12}
-                style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize' }}
+                strokeWidth={HIT_LINE_WIDTH}
+                data-drawing-interactive="true"
+                style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
                 onPointerDown={(e) => startDrag({ kind: 'ord_sl', drawingId: d.id }, e, d)}
               />
               <line x1={0} y1={ySl} x2={plotWidth} y2={ySl} stroke={slColor} strokeWidth={1.25} strokeDasharray="5 3" style={{ pointerEvents: 'none' }} />
-              <g transform={`translate(12, ${ySl})`} style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'ns-resize' }} onPointerDown={(e) => startDrag({ kind: 'ord_sl', drawingId: d.id }, e, d)}>
-                <rect x={0} y={-9} width={slBadgeW} height={18} rx={3} fill={slColor} />
-                <text x={6} y={3} fill="#fff" fontSize={10} fontWeight={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <g
+                transform={`translate(12, ${Math.max(2, ySl - 21)})`}
+                data-drawing-interactive="true"
+                style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
+                onPointerDown={(e) => startDrag({ kind: 'ord_sl', drawingId: d.id }, e, d)}
+              >
+                <rect x={0} y={0} width={slBadgeW} height={18} rx={3} fill={slColor} />
+                <text x={6} y={12} fill="#fff" fontSize={10} fontWeight={600} style={{ fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' }}>
                   {slBadgeText}
                 </text>
               </g>
@@ -1415,29 +1809,36 @@ export function ChartOverlay({
                 x2={plotWidth}
                 y2={yTp}
                 stroke="transparent"
-                strokeWidth={12}
-                style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize' }}
+                strokeWidth={HIT_LINE_WIDTH}
+                data-drawing-interactive="true"
+                style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
                 onPointerDown={(e) => startDrag({ kind: 'ord_tp', drawingId: d.id }, e, d)}
               />
               <line x1={0} y1={yTp} x2={plotWidth} y2={yTp} stroke={tpColor} strokeWidth={1.25} strokeDasharray="5 3" style={{ pointerEvents: 'none' }} />
-              <g transform={`translate(12, ${yTp})`} style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'ns-resize' }} onPointerDown={(e) => startDrag({ kind: 'ord_tp', drawingId: d.id }, e, d)}>
-                <rect x={0} y={-9} width={tpBadgeW} height={18} rx={3} fill={tpColor} />
-                <text x={6} y={3} fill="#fff" fontSize={10} fontWeight={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <g
+                transform={`translate(12, ${Math.max(2, yTp - 21)})`}
+                data-drawing-interactive="true"
+                style={{ pointerEvents: 'auto', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
+                onPointerDown={(e) => startDrag({ kind: 'ord_tp', drawingId: d.id }, e, d)}
+              >
+                <rect x={0} y={0} width={tpBadgeW} height={18} rx={3} fill={tpColor} />
+                <text x={6} y={12} fill="#fff" fontSize={10} fontWeight={600} style={{ fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' }}>
                   {tpBadgeText}
                 </text>
               </g>
             </g>
           )}
 
-          {/* Entry Line */}
+          {/* Entry Line (unobstructed) */}
           <line
             x1={0}
             y1={yEntry}
             x2={plotWidth}
             y2={yEntry}
             stroke="transparent"
-            strokeWidth={12}
-            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize' }}
+            strokeWidth={HIT_LINE_WIDTH}
+            data-drawing-interactive="true"
+            style={{ pointerEvents: 'stroke', cursor: isLocked ? 'default' : 'ns-resize', touchAction: 'none' }}
             onPointerDown={(e) => startDrag({ kind: 'ord_entry', drawingId: d.id }, e, d)}
           />
           <line
@@ -1446,13 +1847,22 @@ export function ChartOverlay({
             x2={plotWidth}
             y2={yEntry}
             stroke={entryColor}
-            strokeWidth={isSelected ? 2 : 1.5}
+            strokeWidth={isSelected ? 2 : 1.75}
             style={{ pointerEvents: 'none' }}
           />
 
-          {/* Interactive Entry Badge (+TP, +SL, Delete) */}
-          <foreignObject x={12} y={yEntry - 12} width={Math.max(280, plotWidth - 24)} height={24} style={{ pointerEvents: 'none' }}>
-            <div className="inline-flex items-center gap-1 rounded-[4px] bg-[#1c1d1f] px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm tabular-nums pointer-events-auto">
+          {/* Interactive Entry Badge positioned cleanly ABOVE the Entry line */}
+          <foreignObject
+            x={12}
+            y={Math.max(4, yEntry - 26)}
+            width={Math.max(280, plotWidth - 24)}
+            height={24}
+            style={{ pointerEvents: 'none' }}
+          >
+            <div
+              data-drawing-interactive="true"
+              className="inline-flex items-center gap-1 rounded-[4px] bg-[#1c1d1f] px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm tabular-nums pointer-events-auto"
+            >
               <span
                 onPointerDown={(e) => startDrag({ kind: 'ord_entry', drawingId: d.id }, e, d)}
                 className="cursor-ns-resize whitespace-nowrap"
@@ -1462,6 +1872,8 @@ export function ChartOverlay({
               {d.tpPrice === null && (
                 <button
                   type="button"
+                  data-drawing-interactive="true"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onUpdateDrawing(d.id, (obj) =>
@@ -1483,6 +1895,8 @@ export function ChartOverlay({
               {d.slPrice === null && (
                 <button
                   type="button"
+                  data-drawing-interactive="true"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onUpdateDrawing(d.id, (obj) =>
@@ -1504,6 +1918,8 @@ export function ChartOverlay({
               <button
                 type="button"
                 aria-label="Delete order"
+                data-drawing-interactive="true"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRemoveDrawing(d.id);
@@ -1521,7 +1937,7 @@ export function ChartOverlay({
     return null;
   };
 
-  // Render live preview for in-progress multi-click tools.
+  // Live preview for in-progress multi-point drawing tools.
   const renderDraftPreview = () => {
     if (draftPoints.length === 0 || !cursorPoint) return null;
     const p1 = pointToCoordinate(draftPoints[0], coordApi);
@@ -1530,31 +1946,21 @@ export function ChartOverlay({
 
     if (activeTool === 'trendline' || activeTool === 'fibonacci') {
       return (
-        <line
-          x1={p1.x}
-          y1={p1.y}
-          x2={p2.x}
-          y2={p2.y}
-          stroke="#1c1d1f"
-          strokeWidth={1.5}
-          strokeDasharray="4 3"
-          style={{ pointerEvents: 'none' }}
-        />
+        <g style={{ pointerEvents: 'none' }}>
+          <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="#1c1d1f" strokeWidth={1.5} strokeDasharray="4 3" />
+          <circle cx={p1.x} cy={p1.y} r={4} fill="#fff" stroke="#1c1d1f" strokeWidth={1.5} />
+          <circle cx={p2.x} cy={p2.y} r={4} fill="#fff" stroke="#1c1d1f" strokeWidth={1.5} />
+        </g>
       );
     }
     if (activeTool === 'ray') {
       const far = extendRayToBounds(p1, p2, plotWidth, plotHeight);
       return (
-        <line
-          x1={p1.x}
-          y1={p1.y}
-          x2={far.x}
-          y2={far.y}
-          stroke="#1c1d1f"
-          strokeWidth={1.5}
-          strokeDasharray="4 3"
-          style={{ pointerEvents: 'none' }}
-        />
+        <g style={{ pointerEvents: 'none' }}>
+          <line x1={p1.x} y1={p1.y} x2={far.x} y2={far.y} stroke="#1c1d1f" strokeWidth={1.5} strokeDasharray="4 3" />
+          <circle cx={p1.x} cy={p1.y} r={4} fill="#fff" stroke="#1c1d1f" strokeWidth={1.5} />
+          <circle cx={p2.x} cy={p2.y} r={4} fill="#fff" stroke="#1c1d1f" strokeWidth={1.5} />
+        </g>
       );
     }
     if (activeTool === 'rectangle' || activeTool === 'measure') {
@@ -1606,13 +2012,34 @@ export function ChartOverlay({
     return null;
   };
 
+  // Status banner text while drawing or picking an order price.
+  let bannerText: string | null = null;
+  if (pricePick) {
+    bannerText = `Tap or click chart to pick ${pricePick.field.toUpperCase()} price`;
+  } else if (activeTool !== 'cursor') {
+    const name = TOOL_STATUS_LABELS[activeTool];
+    if (isTwoPointTool(activeTool)) {
+      bannerText = draftPoints.length === 0 ? `${name}: drag or tap 1st point` : `${name}: tap 2nd point`;
+    } else if (activeTool === 'parallel_channel') {
+      bannerText =
+        draftPoints.length === 0
+          ? 'Parallel Channel: drag or tap baseline start'
+          : draftPoints.length === 1
+            ? 'Parallel Channel: tap baseline end'
+            : 'Parallel Channel: tap offset width';
+    } else {
+      bannerText = `Tap or click chart to place ${name}`;
+    }
+  }
+
   return (
     <>
-      {/* Main SVG drawing layer strictly inside chart plot area */}
       <div
         ref={overlayRef}
+        onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
-        onClick={handleOverlayClick}
+        onPointerUp={handleOverlayPointerUp}
+        onPointerCancel={handleOverlayPointerCancel}
         style={{
           top: 0,
           left: 0,
@@ -1620,21 +2047,18 @@ export function ChartOverlay({
           height: `${plotHeight}px`,
           pointerEvents: isDrawingMode ? 'auto' : 'none',
           cursor: isDrawingMode ? 'crosshair' : 'default',
+          touchAction: isDrawingMode ? 'none' : 'auto',
         }}
-        className="absolute z-10 overflow-hidden"
+        className="chart-no-select absolute z-10 overflow-hidden"
       >
-        <svg
-          width={plotWidth}
-          height={plotHeight}
-          style={{ display: 'block', pointerEvents: 'none' }}
-        >
+        <svg width={plotWidth} height={plotHeight} style={{ display: 'block', pointerEvents: 'none' }}>
           {visibleDrawings.map(renderDrawing)}
           {renderDraftPreview()}
           {snapCoord && (
             <circle
               cx={snapCoord.x}
               cy={snapCoord.y}
-              r={5}
+              r={5.5}
               fill="none"
               stroke="#1c1d1f"
               strokeWidth={1.5}
@@ -1649,10 +2073,12 @@ export function ChartOverlay({
             ref={textInputRef}
             id="inline-drawing-text-input"
             type="text"
+            data-drawing-keep-active="true"
             value={textEditor.value}
             placeholder={textEditor.target === 'text' ? 'Enter note...' : 'Zone label...'}
             onChange={(e) => setTextEditor({ ...textEditor, value: e.target.value })}
             onBlur={commitTextEditor}
+            onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -1670,13 +2096,38 @@ export function ChartOverlay({
           />
         )}
 
-        {/* Active tool / pick hint badge */}
-        {pricePick && (
-          <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-dark)] px-3 py-1 text-[11px] font-medium text-white shadow">
-            Click chart to pick {pricePick.field.toUpperCase()} price (Esc to cancel)
-          </div>
-        )}
       </div>
+
+      {/* Prominent active drawing / price-pick status banner with Cancel (outside z-10 stack so it stays above ChartLegend) */}
+      {bannerText && (
+        <div
+          id="active-tool-banner"
+          data-drawing-keep-active="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: `${Math.max(0, plotWidth / 2)}px`,
+            maxWidth: `${Math.max(180, plotWidth - 16)}px`,
+          }}
+          className="pointer-events-auto absolute top-[78px] z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--accent-dark)] px-3 py-1 text-[11px] font-medium text-white shadow-md sm:top-2.5"
+        >
+          <span className="truncate">{bannerText}</span>
+          <button
+            id="btn-cancel-mode"
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDraftPoints([]);
+              setCursorPoint(null);
+              setSnapCoord(null);
+              onCancelMode();
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/25"
+          >
+            <span>Cancel</span>
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {/* Y-axis badges strip (non-blocking) */}
       <div

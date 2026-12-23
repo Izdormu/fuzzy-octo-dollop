@@ -83,10 +83,15 @@ export function DrawingToolbar({
   onClearAll,
 }: DrawingToolbarProps) {
   const [isLineMenuOpen, setIsLineMenuOpen] = useState(false);
+  const [lineMenuPos, setLineMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [lastLineTool, setLastLineTool] = useState<LineToolId>('trendline');
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
+  const [clearPos, setClearPos] = useState<{ bottom: number; left: number } | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const lineBtnRef = useRef<HTMLButtonElement | null>(null);
   const lineMenuRef = useRef<HTMLDivElement | null>(null);
-  const clearRef = useRef<HTMLDivElement | null>(null);
+  const clearBtnRef = useRef<HTMLButtonElement | null>(null);
+  const clearDialogRef = useRef<HTMLDivElement | null>(null);
 
   const isLineToolActive = LINE_TOOLS.some((t) => t.id === activeTool);
   const currentLineDef =
@@ -98,21 +103,81 @@ export function DrawingToolbar({
     if (!isLineMenuOpen && !isConfirmClearOpen) {
       return;
     }
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (isLineMenuOpen && lineMenuRef.current && !lineMenuRef.current.contains(target)) {
+      if (
+        isLineMenuOpen &&
+        !lineBtnRef.current?.contains(target) &&
+        !lineMenuRef.current?.contains(target)
+      ) {
         setIsLineMenuOpen(false);
       }
-      if (isConfirmClearOpen && clearRef.current && !clearRef.current.contains(target)) {
+      if (
+        isConfirmClearOpen &&
+        !clearBtnRef.current?.contains(target) &&
+        !clearDialogRef.current?.contains(target)
+      ) {
         setIsConfirmClearOpen(false);
       }
     };
-    window.addEventListener('mousedown', handleClickOutside);
-    return () => window.removeEventListener('mousedown', handleClickOutside);
+    const handleRepositionOrClose = () => {
+      setIsLineMenuOpen(false);
+      setIsConfirmClearOpen(false);
+    };
+    const aside = asideRef.current;
+    window.addEventListener('pointerdown', handleClickOutside, true);
+    window.addEventListener('resize', handleRepositionOrClose);
+    aside?.addEventListener('scroll', handleRepositionOrClose, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleClickOutside, true);
+      window.removeEventListener('resize', handleRepositionOrClose);
+      aside?.removeEventListener('scroll', handleRepositionOrClose);
+    };
   }, [isLineMenuOpen, isConfirmClearOpen]);
 
+  const toggleLineMenu = () => {
+    setIsConfirmClearOpen(false);
+    setIsLineMenuOpen((prev) => {
+      if (prev) return false;
+      const rect = lineBtnRef.current?.getBoundingClientRect();
+      if (rect) {
+        const estimatedHeight = 232;
+        const maxTop = Math.max(8, window.innerHeight - estimatedHeight - 8);
+        setLineMenuPos({
+          top: Math.min(rect.top, maxTop),
+          left: rect.right + 6,
+        });
+      }
+      return true;
+    });
+  };
+
+  const toggleClearConfirm = () => {
+    setIsLineMenuOpen(false);
+    setIsConfirmClearOpen((prev) => {
+      if (prev) return false;
+      const rect = clearBtnRef.current?.getBoundingClientRect();
+      if (rect) {
+        setClearPos({
+          bottom: Math.max(8, window.innerHeight - rect.bottom),
+          left: rect.right + 6,
+        });
+      }
+      return true;
+    });
+  };
+
+  const handleToolClick = (tool: DrawingToolId) => {
+    setIsLineMenuOpen(false);
+    if (tool !== 'cursor' && activeTool === tool) {
+      onSelectTool('cursor');
+    } else {
+      onSelectTool(tool);
+    }
+  };
+
   const btnClass = (active: boolean) =>
-    `relative flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] transition-colors ${
+    `relative flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] transition-colors ${
       active
         ? 'bg-[var(--accent-dark)] text-white'
         : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -120,9 +185,11 @@ export function DrawingToolbar({
 
   return (
     <aside
+      ref={asideRef}
       id="drawing-toolbar"
+      data-drawing-keep-active="true"
       aria-label="Drawing tools"
-      className="z-20 flex w-10 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1.5 sm:w-11"
+      className="no-scrollbar overscroll-contain z-20 flex w-11 shrink-0 flex-col items-center justify-between overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1.5"
     >
       <div className="flex flex-col items-center gap-1">
         {/* Cursor / Crosshair */}
@@ -132,10 +199,7 @@ export function DrawingToolbar({
           title="Cursor / Crosshair (Esc)"
           aria-label="Cursor"
           aria-pressed={activeTool === 'cursor'}
-          onClick={() => {
-            setIsLineMenuOpen(false);
-            onSelectTool('cursor');
-          }}
+          onClick={() => handleToolClick('cursor')}
           className={btnClass(activeTool === 'cursor')}
         >
           <MousePointer2 className="h-4 w-4" />
@@ -144,15 +208,16 @@ export function DrawingToolbar({
         <div className="my-0.5 h-px w-6 bg-[var(--border-subtle)]" aria-hidden="true" />
 
         {/* Lines & Channels dropdown */}
-        <div ref={lineMenuRef} className="relative">
+        <div className="relative">
           <button
+            ref={lineBtnRef}
             id="tool-lines-menu"
             type="button"
             title={`Lines & Channels (${currentLineDef.label})`}
             aria-label="Lines & Channels"
             aria-expanded={isLineMenuOpen}
             aria-pressed={isLineToolActive}
-            onClick={() => setIsLineMenuOpen((prev) => !prev)}
+            onClick={toggleLineMenu}
             className={btnClass(isLineToolActive)}
           >
             <ActiveLineIcon className="h-4 w-4" />
@@ -162,11 +227,17 @@ export function DrawingToolbar({
             />
           </button>
 
-          {isLineMenuOpen && (
+          {isLineMenuOpen && lineMenuPos && (
             <div
+              ref={lineMenuRef}
               id="lines-submenu"
               role="menu"
-              className="absolute top-0 left-full z-40 ml-1.5 w-48 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-lg"
+              data-drawing-keep-active="true"
+              style={{
+                top: `${lineMenuPos.top}px`,
+                left: `${lineMenuPos.left}px`,
+              }}
+              className="fixed z-50 w-48 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xl"
             >
               {LINE_TOOLS.map((item) => {
                 const Icon = item.icon;
@@ -179,8 +250,7 @@ export function DrawingToolbar({
                     role="menuitem"
                     onClick={() => {
                       setLastLineTool(item.id);
-                      onSelectTool(item.id);
-                      setIsLineMenuOpen(false);
+                      handleToolClick(item.id);
                     }}
                     className={`flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${
                       selected
@@ -204,7 +274,7 @@ export function DrawingToolbar({
           title="Fibonacci Retracement"
           aria-label="Fibonacci Retracement"
           aria-pressed={activeTool === 'fibonacci'}
-          onClick={() => onSelectTool('fibonacci')}
+          onClick={() => handleToolClick('fibonacci')}
           className={btnClass(activeTool === 'fibonacci')}
         >
           <FibIcon />
@@ -219,7 +289,7 @@ export function DrawingToolbar({
           title="Rectangle / Zone"
           aria-label="Rectangle / Zone"
           aria-pressed={activeTool === 'rectangle'}
-          onClick={() => onSelectTool('rectangle')}
+          onClick={() => handleToolClick('rectangle')}
           className={btnClass(activeTool === 'rectangle')}
         >
           <Square className="h-4 w-4" />
@@ -231,7 +301,7 @@ export function DrawingToolbar({
           title="Text / Note"
           aria-label="Text / Note"
           aria-pressed={activeTool === 'text'}
-          onClick={() => onSelectTool('text')}
+          onClick={() => handleToolClick('text')}
           className={btnClass(activeTool === 'text')}
         >
           <Type className="h-4 w-4" />
@@ -243,7 +313,7 @@ export function DrawingToolbar({
           title="Measure Tool"
           aria-label="Measure Tool"
           aria-pressed={activeTool === 'measure'}
-          onClick={() => onSelectTool('measure')}
+          onClick={() => handleToolClick('measure')}
           className={btnClass(activeTool === 'measure')}
         >
           <Ruler className="h-4 w-4" />
@@ -258,7 +328,7 @@ export function DrawingToolbar({
           title="Long Position (Entry / SL / TP)"
           aria-label="Long Position"
           aria-pressed={activeTool === 'long_position'}
-          onClick={() => onSelectTool('long_position')}
+          onClick={() => handleToolClick('long_position')}
           className={btnClass(activeTool === 'long_position')}
         >
           <ArrowUpRight className="h-4 w-4" />
@@ -270,7 +340,7 @@ export function DrawingToolbar({
           title="Short Position (Entry / SL / TP)"
           aria-label="Short Position"
           aria-pressed={activeTool === 'short_position'}
-          onClick={() => onSelectTool('short_position')}
+          onClick={() => handleToolClick('short_position')}
           className={btnClass(activeTool === 'short_position')}
         >
           <ArrowDownRight className="h-4 w-4" />
@@ -282,7 +352,7 @@ export function DrawingToolbar({
           title="Quick Graphical Order"
           aria-label="Quick Graphical Order"
           aria-pressed={activeTool === 'quick_order'}
-          onClick={() => onSelectTool('quick_order')}
+          onClick={() => handleToolClick('quick_order')}
           className={btnClass(activeTool === 'quick_order')}
         >
           <Crosshair className="h-4 w-4" />
@@ -365,24 +435,31 @@ export function DrawingToolbar({
           <Trash2 className="h-3.5 w-3.5" />
         </button>
 
-        <div ref={clearRef} className="relative">
+        <div className="relative">
           <button
+            ref={clearBtnRef}
             id="tool-clear-all"
             type="button"
             title="Clear all drawings"
             aria-label="Clear all drawings"
             disabled={drawingsCount === 0}
-            onClick={() => setIsConfirmClearOpen((prev) => !prev)}
+            onClick={toggleClearConfirm}
             className="flex h-7 w-8 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] disabled:opacity-30 disabled:pointer-events-none"
           >
             <XCircle className="h-3.5 w-3.5" />
           </button>
 
-          {isConfirmClearOpen && (
+          {isConfirmClearOpen && clearPos && (
             <div
+              ref={clearDialogRef}
               role="dialog"
+              data-drawing-keep-active="true"
               aria-label="Confirm clear drawings"
-              className="absolute bottom-0 left-full z-40 ml-1.5 w-48 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
+              style={{
+                bottom: `${clearPos.bottom}px`,
+                left: `${clearPos.left}px`,
+              }}
+              className="fixed z-50 w-48 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 shadow-xl"
             >
               <p className="mb-2 text-[12px] font-medium text-[var(--text-primary)]">
                 Clear all {drawingsCount} drawing{drawingsCount === 1 ? '' : 's'}?

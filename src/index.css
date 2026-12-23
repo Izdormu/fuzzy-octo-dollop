@@ -38,9 +38,11 @@
   #root {
     height: 100%;
     height: 100dvh;
+    max-height: 100dvh;
     min-height: -webkit-fill-available;
     overflow: hidden;
     overscroll-behavior: none;
+    touch-action: manipulation;
     font-family: var(--font-sans);
     background-color: var(--bg-page);
     color: var(--text-primary);
@@ -52,6 +54,8 @@
   button,
   a,
   input,
+  select,
+  textarea,
   [role='tab'] {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
@@ -60,10 +64,25 @@
   button {
     cursor: pointer;
   }
+
+  /* Prevent iOS Safari from auto-zooming the page when focusing form fields on touch/mobile. */
+  @media (pointer: coarse), (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.chart-no-select {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .no-scrollbar::-webkit-scrollbar {

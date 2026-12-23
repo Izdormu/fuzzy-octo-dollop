@@ -41,6 +41,19 @@ const DEFAULT_VISIBLE_BARS_MOBILE = 60;
 const DEFAULT_VISIBLE_BARS_DESKTOP = 140;
 const MOBILE_BREAKPOINT_PX = 640;
 
+const NORMAL_SCROLL = {
+  mouseWheel: true,
+  pressedMouseMove: true,
+  horzTouchDrag: true,
+  vertTouchDrag: false,
+} as const;
+
+const NORMAL_SCALE = {
+  axisPressedMouseMove: true,
+  mouseWheel: true,
+  pinch: true,
+} as const;
+
 export interface CandlestickChartHandle {
   applyLiveCandle: (candle: Candle) => void;
 }
@@ -58,6 +71,8 @@ interface CandlestickChartProps {
   error: string | null;
   onRetry: () => void;
   onPeriodStatsChange: (stats: PeriodStats | null) => void;
+  interactionLocked?: boolean;
+  onEmptyPlotTap?: () => void;
   renderOverlay?: (bridge: ChartOverlayBridge) => ReactNode;
 }
 
@@ -102,6 +117,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       error,
       onRetry,
       onPeriodStatsChange,
+      interactionLocked = false,
+      onEmptyPlotTap,
       renderOverlay,
     },
     ref,
@@ -121,6 +138,14 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const lastEmaRef = useRef<number | null>(null);
     const prevEmaRef = useRef<number | null>(null);
     const syncRafRef = useRef<number | null>(null);
+    const onEmptyPlotTapRef = useRef(onEmptyPlotTap);
+    const emptyTapDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+    const axisDimsRef = useRef<AxisDimensions>({
+      rightWidth: 68,
+      bottomHeight: 26,
+      totalWidth: 0,
+      totalHeight: 0,
+    });
 
     const [legend, setLegend] = useState<LegendSnapshot>({
       candle: null,
@@ -146,6 +171,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       const bottomHeight = Math.max(22, Math.round(chart.timeScale().height()));
       const totalWidth = Math.floor(container.clientWidth);
       const totalHeight = Math.floor(container.clientHeight);
+      axisDimsRef.current = { rightWidth, bottomHeight, totalWidth, totalHeight };
       setAxisDims((prev) =>
         prev.rightWidth === rightWidth &&
         prev.bottomHeight === bottomHeight &&
@@ -155,6 +181,10 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           : { rightWidth, bottomHeight, totalWidth, totalHeight },
       );
     }, []);
+
+    useEffect(() => {
+      onEmptyPlotTapRef.current = onEmptyPlotTap;
+    }, [onEmptyPlotTap]);
 
     const scheduleOverlaySync = useCallback(() => {
       if (syncRafRef.current !== null) {
@@ -322,10 +352,51 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         scheduleOverlaySync();
       };
 
+      const handleContainerPointerDown = (event: PointerEvent) => {
+        const target = event.target as Element | null;
+        if (target && target.closest('[data-drawing-interactive="true"]')) {
+          emptyTapDownRef.current = null;
+          return;
+        }
+        emptyTapDownRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          pointerId: event.pointerId,
+        };
+      };
+
+      const handleContainerPointerUp = (event: PointerEvent) => {
+        scheduleOverlaySync();
+        const down = emptyTapDownRef.current;
+        emptyTapDownRef.current = null;
+        if (!down || down.pointerId !== event.pointerId) {
+          return;
+        }
+        const dist = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+        if (dist >= 7) {
+          return;
+        }
+        const rect = container.getBoundingClientRect();
+        const localX = event.clientX - rect.left;
+        const localY = event.clientY - rect.top;
+        const dims = axisDimsRef.current;
+        const maxPlotX = Math.max(0, dims.totalWidth - dims.rightWidth);
+        const maxPlotY = Math.max(0, dims.totalHeight - dims.bottomHeight);
+        if (localX >= 0 && localX <= maxPlotX && localY >= 0 && localY <= maxPlotY) {
+          onEmptyPlotTapRef.current?.();
+        }
+      };
+
+      const handleContainerPointerCancel = () => {
+        emptyTapDownRef.current = null;
+      };
+
       chart.subscribeCrosshairMove(handleCrosshairMove);
       chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+      container.addEventListener('pointerdown', handleContainerPointerDown);
       container.addEventListener('pointermove', handlePointerDrag);
-      container.addEventListener('pointerup', scheduleOverlaySync);
+      container.addEventListener('pointerup', handleContainerPointerUp);
+      container.addEventListener('pointercancel', handleContainerPointerCancel);
       container.addEventListener('wheel', handleWheel, { passive: true });
 
       const resizeObserver = new ResizeObserver((entries) => {
@@ -357,8 +428,10 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         resizeObserver.disconnect();
         chart.unsubscribeCrosshairMove(handleCrosshairMove);
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+        container.removeEventListener('pointerdown', handleContainerPointerDown);
         container.removeEventListener('pointermove', handlePointerDrag);
-        container.removeEventListener('pointerup', scheduleOverlaySync);
+        container.removeEventListener('pointerup', handleContainerPointerUp);
+        container.removeEventListener('pointercancel', handleContainerPointerCancel);
         container.removeEventListener('wheel', handleWheel);
         priceLineRef.current = null;
         chart.remove();
@@ -369,6 +442,35 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         emaSeriesRef.current = null;
       };
     }, [scheduleOverlaySync]);
+
+    // Temporarily lock chart pan/zoom while drawing, picking an order price, or dragging handles.
+    useEffect(() => {
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+
+      const restoreChartInteraction = () => {
+        if (chartRef.current) {
+          chartRef.current.applyOptions({
+            handleScroll: NORMAL_SCROLL,
+            handleScale: NORMAL_SCALE,
+          });
+        }
+      };
+
+      if (interactionLocked) {
+        chart.applyOptions({ handleScroll: false, handleScale: false });
+      } else {
+        restoreChartInteraction();
+      }
+
+      window.addEventListener('blur', restoreChartInteraction);
+      return () => {
+        window.removeEventListener('blur', restoreChartInteraction);
+        restoreChartInteraction();
+      };
+    }, [interactionLocked]);
 
     // Load historical dataset when REST response arrives.
     useEffect(() => {
@@ -626,8 +728,14 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const plotHeight = Math.max(0, axisDims.totalHeight - axisDims.bottomHeight);
 
     return (
-      <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
-        <div ref={containerRef} className="h-full w-full touch-none" />
+      <div
+        data-chart-canvas="true"
+        className="chart-no-select relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-canvas)]"
+      >
+        <div
+          ref={containerRef}
+          className="h-full w-full touch-none"
+        />
 
         {renderOverlay &&
           renderOverlay({

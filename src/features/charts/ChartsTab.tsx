@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
 import {
   BybitApiError,
   fetchKlines,
@@ -23,6 +24,7 @@ import { PositionSettingsModal } from '../drawings/PositionSettingsModal';
 import { useDrawingsStore } from '../drawings/store';
 import {
   isPositionOrOrder,
+  type DrawingObject,
   type GraphicalOrderDrawing,
   type PositionDrawing,
   type PricePickRequest,
@@ -76,8 +78,14 @@ export function ChartsTab({
 
   const [settingsModalId, setSettingsModalId] = useState<string | null>(null);
   const [pricePick, setPricePick] = useState<PricePickRequest | null>(null);
+  const [isDraggingDrawing, setIsDraggingDrawing] = useState(false);
+
+  const modalSnapshotRef = useRef<DrawingObject[] | null>(null);
 
   const store = useDrawingsStore(marketKey);
+
+  const interactionLocked =
+    store.activeTool !== 'cursor' || pricePick !== null || isDraggingDrawing;
 
   const handleRetry = useCallback(() => {
     setRetryToken((prev) => prev + 1);
@@ -95,6 +103,65 @@ export function ChartsTab({
     store.setActiveTool('cursor');
   }, [store]);
 
+  const handleCancelMode = useCallback(() => {
+    setPricePick(null);
+    store.setActiveTool('cursor');
+  }, [store]);
+
+  const handleEmptyPlotTap = useCallback(() => {
+    store.setSelectedId(null);
+  }, [store]);
+
+  const openSettingsModal = useCallback(
+    (id: string) => {
+      modalSnapshotRef.current = JSON.parse(JSON.stringify(store.drawings)) as DrawingObject[];
+      setSettingsModalId(id);
+    },
+    [store.drawings],
+  );
+
+  const handleCloseSettings = useCallback(() => {
+    modalSnapshotRef.current = null;
+    setSettingsModalId(null);
+  }, []);
+
+  const handleSaveAndExitSettings = useCallback(() => {
+    const before = modalSnapshotRef.current;
+    if (before && JSON.stringify(before) !== JSON.stringify(store.drawings)) {
+      store.commitHistorySnapshot(before);
+    }
+    modalSnapshotRef.current = null;
+    setSettingsModalId(null);
+    setPricePick(null);
+    store.setSelectedId(null);
+    store.setActiveTool('cursor');
+  }, [store]);
+
+  // Clicking outside the chart and drawing controls safely cancels any active drawing/pick mode.
+  useEffect(() => {
+    if ((store.activeTool === 'cursor' && pricePick === null) || settingsModalId !== null) {
+      return;
+    }
+
+    const handleDocPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      if (
+        target.closest(
+          '[data-drawing-keep-active="true"], [data-chart-canvas="true"], #btn-order-panel',
+        )
+      ) {
+        return;
+      }
+      handleCancelMode();
+    };
+
+    document.addEventListener('pointerdown', handleDocPointerDown, true);
+    return () => document.removeEventListener('pointerdown', handleDocPointerDown, true);
+  }, [store.activeTool, pricePick, settingsModalId, handleCancelMode]);
+
   // Global keyboard shortcuts: Esc, Delete/Backspace, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Ctrl+Y.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -107,15 +174,11 @@ export function ChartsTab({
 
       if (event.key === 'Escape') {
         if (settingsModalId) {
-          setSettingsModalId(null);
+          handleCloseSettings();
           return;
         }
-        if (pricePick) {
-          setPricePick(null);
-          return;
-        }
-        if (store.activeTool !== 'cursor') {
-          store.setActiveTool('cursor');
+        if (pricePick || store.activeTool !== 'cursor') {
+          handleCancelMode();
           return;
         }
         if (!isEditable) {
@@ -152,7 +215,7 @@ export function ChartsTab({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [store, settingsModalId, pricePick]);
+  }, [store, settingsModalId, pricePick, handleCloseSettings, handleCancelMode]);
 
   useEffect(() => {
     requestSeqRef.current += 1;
@@ -314,13 +377,15 @@ export function ChartsTab({
           onRemoveDrawing={store.removeDrawing}
           onSelectDrawing={store.setSelectedId}
           onFinishTool={handleFinishTool}
-          onOpenSettings={(id) => setSettingsModalId(id)}
+          onCancelMode={handleCancelMode}
+          onOpenSettings={openSettingsModal}
+          onDragStateChange={setIsDraggingDrawing}
         />
         {store.selectedDrawing && !store.hideAll && (
           <ObjectFloatingToolbar
             drawing={store.selectedDrawing}
             onUpdate={(updater) => store.updateDrawing(store.selectedDrawing!.id, updater)}
-            onOpenSettings={() => setSettingsModalId(store.selectedDrawing!.id)}
+            onOpenSettings={() => openSettingsModal(store.selectedDrawing!.id)}
             onDuplicate={() =>
               store.duplicateDrawing(
                 store.selectedDrawing!.id,
@@ -329,11 +394,26 @@ export function ChartsTab({
               )
             }
             onDelete={() => store.removeDrawing(store.selectedDrawing!.id)}
+            onSaveAndExit={() => {
+              store.setSelectedId(null);
+              store.setActiveTool('cursor');
+              setPricePick(null);
+            }}
           />
         )}
       </>
     ),
-    [symbol, precision, store, pricePick, handleFinishTool, livePrice, barIntervalSec],
+    [
+      symbol,
+      precision,
+      store,
+      pricePick,
+      handleFinishTool,
+      handleCancelMode,
+      openSettingsModal,
+      livePrice,
+      barIntervalSec,
+    ],
   );
 
   return (
@@ -359,7 +439,14 @@ export function ChartsTab({
         onToggleIndicator={onToggleIndicator}
         onAutoScale={handleAutoScale}
         isOrderPanelOpen={isOrderPanelOpen}
-        onToggleOrderPanel={() => setIsOrderPanelOpen((prev) => !prev)}
+        onToggleOrderPanel={() => {
+          const nextOpen = !isOrderPanelOpen;
+          setPricePick(null);
+          if (!nextOpen || pricePick !== null || store.activeTool === 'quick_order') {
+            store.setActiveTool('cursor');
+          }
+          setIsOrderPanelOpen(nextOpen);
+        }}
       />
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -399,6 +486,8 @@ export function ChartsTab({
           autoScaleSignal={autoScaleSignal}
           isLoading={isLoading}
           error={error}
+          interactionLocked={interactionLocked}
+          onEmptyPlotTap={handleEmptyPlotTap}
           onRetry={handleRetry}
           onPeriodStatsChange={onPeriodStatsChange}
           renderOverlay={renderOverlay}
@@ -414,13 +503,17 @@ export function ChartsTab({
             selectedId={store.selectedId}
             defaultRisk={store.defaultRisk}
             onDefaultRiskChange={store.setDefaultRisk}
-            onAddOrder={(order) => store.addDrawing(order)}
+            onAddOrder={(order) => {
+              store.addDrawing(order);
+              setPricePick(null);
+              store.setActiveTool('cursor');
+            }}
             onSelectDrawing={(id) => store.setSelectedId(id)}
             onToggleVisibility={(id) =>
               store.updateDrawing(id, (obj) => ({ ...obj, visible: !obj.visible }))
             }
             onConvert={handleConvertOrderOrPos}
-            onOpenSettings={(id) => setSettingsModalId(id)}
+            onOpenSettings={openSettingsModal}
             onDelete={(id) => store.removeDrawing(id)}
             activePick={pricePick}
             onStartPick={(req) => {
@@ -429,6 +522,9 @@ export function ChartsTab({
             }}
             onClose={() => {
               setPricePick(null);
+              if (store.activeTool === 'quick_order') {
+                store.setActiveTool('cursor');
+              }
               setIsOrderPanelOpen(false);
             }}
           />
@@ -448,7 +544,8 @@ export function ChartsTab({
           }
           onSaveAsDefault={store.saveFibTemplate}
           onResetDefaults={store.resetFibTemplate}
-          onClose={() => setSettingsModalId(null)}
+          onSaveAndExit={handleSaveAndExitSettings}
+          onClose={handleCloseSettings}
         />
       )}
 
@@ -458,7 +555,8 @@ export function ChartsTab({
           symbol={symbol}
           precision={precision}
           onUpdate={(next) => store.updateDrawing(settingsTarget.id, () => next, false)}
-          onClose={() => setSettingsModalId(null)}
+          onSaveAndExit={handleSaveAndExitSettings}
+          onClose={handleCloseSettings}
         />
       )}
 
@@ -466,13 +564,15 @@ export function ChartsTab({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3">
           <div
             aria-hidden="true"
-            onClick={() => setSettingsModalId(null)}
+            onClick={handleCloseSettings}
             className="fixed inset-0 bg-black/30"
           />
           <div
+            data-drawing-keep-active="true"
             role="dialog"
             aria-modal="true"
             aria-label={settingsTarget.type === 'text' ? 'Edit text note' : 'Edit zone label'}
+            onPointerDown={(e) => e.stopPropagation()}
             className="relative z-10 w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xl"
           >
             <h2 className="mb-2 text-[14px] font-semibold text-[var(--text-primary)]">
@@ -496,8 +596,10 @@ export function ChartsTab({
                 );
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === 'Escape') {
-                  setSettingsModalId(null);
+                if (e.key === 'Enter') {
+                  handleSaveAndExitSettings();
+                } else if (e.key === 'Escape') {
+                  handleCloseSettings();
                 }
               }}
               className="w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent-dark)] focus:outline-none"
@@ -530,11 +632,15 @@ export function ChartsTab({
             )}
             <div className="mt-3 flex justify-end">
               <button
+                id="btn-shape-save-exit"
                 type="button"
-                onClick={() => setSettingsModalId(null)}
-                className="rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
+                title="Save & Exit"
+                aria-label="Save & Exit"
+                onClick={handleSaveAndExitSettings}
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
               >
-                Done
+                <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                <span>Save &amp; Exit</span>
               </button>
             </div>
           </div>
