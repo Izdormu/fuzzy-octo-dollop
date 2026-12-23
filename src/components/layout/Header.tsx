@@ -133,7 +133,7 @@ export function Header({
 
               <div
                 role="group"
-                aria-label="Тип ринку"
+                aria-label="Market type"
                 className="inline-flex shrink-0 items-center rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
               >
                 <button
@@ -147,7 +147,7 @@ export function Header({
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Ф'ючерси
+                  Futures
                 </button>
                 <button
                   id="market-spot"
@@ -160,7 +160,7 @@ export function Header({
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Спот
+                  Spot
                 </button>
               </div>
 
@@ -173,12 +173,12 @@ export function Header({
                 className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium leading-none whitespace-nowrap text-[var(--text-primary)] transition-transform active:scale-[0.97] sm:hidden"
               >
                 <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                <span>Тікер</span>
+                <span>Ticker</span>
               </button>
 
               <div
                 role="group"
-                aria-label="Швидкі торгові пари"
+                aria-label="Quick trading pairs"
                 className="flex shrink-0 items-center gap-1 sm:gap-0.5 lg:flex-wrap"
               >
                 {QUICK_SYMBOLS.map((pair) => {
@@ -208,8 +208,8 @@ export function Header({
                   type="text"
                   value={tickerInput}
                   onChange={(e) => setTickerInput(e.target.value.toUpperCase())}
-                  placeholder="ТІКЕР..."
-                  aria-label="Власний тікер"
+                  placeholder="TICKER..."
+                  aria-label="Custom ticker"
                   autoComplete="off"
                   autoCapitalize="characters"
                   autoCorrect="off"
@@ -222,7 +222,7 @@ export function Header({
                   type="submit"
                   className="rounded-r-[var(--radius-md)] bg-[var(--accent-dark)] px-2.5 py-1 text-[12px] font-semibold leading-none text-white transition-colors hover:bg-[var(--accent-dark-hover)]"
                 >
-                  ОК
+                  OK
                 </button>
               </form>
             </div>
@@ -241,19 +241,19 @@ export function Header({
             id="ticker-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="Пошук тікера"
+            aria-label="Search ticker"
             className="fixed inset-x-0 bottom-0 flex flex-col gap-3 rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-2 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.16)]"
           >
             <div className="mx-auto h-1 w-9 rounded-full bg-[var(--border-axis)]" aria-hidden="true" />
 
             <div className="flex items-center justify-between">
               <span className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Вибір тікера
+                Select Ticker
               </span>
               <button
                 type="button"
                 onClick={() => setIsTickerSheetOpen(false)}
-                aria-label="Закрити пошук тікера"
+                aria-label="Close ticker search"
                 className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[var(--text-muted)] active:bg-black/5"
               >
                 <X className="h-5 w-5" />
@@ -268,8 +268,8 @@ export function Header({
                 inputMode="text"
                 value={mobileTickerInput}
                 onChange={(e) => setMobileTickerInput(e.target.value.toUpperCase())}
-                placeholder="Наприклад: BNBUSDT"
-                aria-label="Власний тікер"
+                placeholder="e.g. BNBUSDT"
+                aria-label="Custom ticker"
                 autoComplete="off"
                 autoCapitalize="characters"
                 autoCorrect="off"
@@ -282,7 +282,7 @@ export function Header({
                 type="submit"
                 className="h-11 shrink-0 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-5 text-[14px] font-semibold text-white transition-transform active:scale-[0.97]"
               >
-                ОК
+                OK
               </button>
             </form>
 

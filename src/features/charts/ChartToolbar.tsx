@@ -22,7 +22,7 @@ interface IndicatorPillConfig {
 const INDICATOR_PILLS: IndicatorPillConfig[] = [
   { key: 'sma20', label: 'SMA 20', dotColor: '#374151', activeBorder: '#6b7280' },
   { key: 'ema50', label: 'EMA 50', dotColor: '#9ca3af', activeBorder: '#9ca3af' },
-  { key: 'volume', label: "Об'єм", dotColor: '#1c1d1f', activeBorder: '#6b7280' },
+  { key: 'volume', label: 'Volume', dotColor: '#1c1d1f', activeBorder: '#6b7280' },
 ];
 
 export function ChartToolbar({
@@ -38,7 +38,7 @@ export function ChartToolbar({
     <div className="no-scrollbar flex shrink-0 items-center justify-start gap-1.5 overflow-x-auto border-y border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1.5 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] whitespace-nowrap sm:flex-wrap sm:justify-between sm:gap-2 sm:overflow-visible">
       <div className="flex shrink-0 items-center gap-1">
         <span className="mr-1 hidden text-[12px] text-[var(--text-muted)] sm:inline">
-          Таймфрейм:
+          Timeframe:
         </span>
         {TIMEFRAMES.map((tf) => {
           const isActive = tf.id === timeframe;
@@ -65,7 +65,7 @@ export function ChartToolbar({
 
       <div className="flex shrink-0 items-center gap-1.5 sm:flex-wrap">
         <span className="mr-0.5 hidden text-[12px] text-[var(--text-muted)] sm:inline">
-          Індикатори:
+          Indicators:
         </span>
 
         {INDICATOR_PILLS.map((pill) => {
@@ -102,7 +102,7 @@ export function ChartToolbar({
           onClick={onAutoScale}
           className="min-h-[34px] shrink-0 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium leading-none text-[var(--text-primary)] transition-transform active:scale-[0.97] hover:bg-black/5 sm:min-h-0 sm:px-2.5 sm:py-1"
         >
-          Авто
+          Auto
         </button>
 
         <button
@@ -117,7 +117,7 @@ export function ChartToolbar({
           }`}
         >
           <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-          Ордер
+          Order
         </button>
       </div>
     </div>

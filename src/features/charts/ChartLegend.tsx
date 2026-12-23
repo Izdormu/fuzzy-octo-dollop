@@ -38,31 +38,31 @@ export function ChartLegend({
         {candle && (
           <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums sm:gap-x-2">
             <span>
-              <span className="text-[var(--text-muted)]">В: </span>
+              <span className="text-[var(--text-muted)]">O: </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatPrice(candle.open, precision)}
               </span>
             </span>
             <span>
-              <span className="text-[var(--text-muted)]">Мкс: </span>
+              <span className="text-[var(--text-muted)]">H: </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatPrice(candle.high, precision)}
               </span>
             </span>
             <span>
-              <span className="text-[var(--text-muted)]">Мнм: </span>
+              <span className="text-[var(--text-muted)]">L: </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatPrice(candle.low, precision)}
               </span>
             </span>
             <span>
-              <span className="text-[var(--text-muted)]">З: </span>
+              <span className="text-[var(--text-muted)]">C: </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatPrice(candle.close, precision)}
               </span>
             </span>
             <span>
-              <span className="text-[var(--text-muted)]">Об'єм: </span>
+              <span className="text-[var(--text-muted)]">Vol: </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatVolume(candle.volume)}
               </span>

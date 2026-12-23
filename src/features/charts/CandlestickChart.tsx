@@ -1,9 +1,11 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import {
   CandlestickSeries,
@@ -30,6 +32,7 @@ import type {
 } from '../../types/market';
 import { formatVolume } from '../../utils/formatters';
 import { calculateEMA, calculateSMA, computePeriodStats } from '../../utils/indicators';
+import type { ChartOverlayBridge } from '../drawings/ChartOverlay';
 import { ChartLegend } from './ChartLegend';
 
 const SMA_PERIOD = 20;
@@ -55,11 +58,14 @@ interface CandlestickChartProps {
   error: string | null;
   onRetry: () => void;
   onPeriodStatsChange: (stats: PeriodStats | null) => void;
+  renderOverlay?: (bridge: ChartOverlayBridge) => ReactNode;
 }
 
 interface AxisDimensions {
   rightWidth: number;
   bottomHeight: number;
+  totalWidth: number;
+  totalHeight: number;
 }
 
 function formatTickMark(time: Time, tickMarkType: TickMarkType): string | null {
@@ -71,7 +77,7 @@ function formatTickMark(time: Time, tickMarkType: TickMarkType): string | null {
     return String(date.getFullYear());
   }
   if (tickMarkType === TickMarkType.Month) {
-    return date.toLocaleDateString('uk-UA', { month: 'short' });
+    return date.toLocaleDateString('en-US', { month: 'short' });
   }
   if (tickMarkType === TickMarkType.DayOfMonth) {
     return String(date.getDate());
@@ -96,6 +102,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       error,
       onRetry,
       onPeriodStatsChange,
+      renderOverlay,
     },
     ref,
   ) {
@@ -113,6 +120,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const lastSmaRef = useRef<number | null>(null);
     const lastEmaRef = useRef<number | null>(null);
     const prevEmaRef = useRef<number | null>(null);
+    const syncRafRef = useRef<number | null>(null);
 
     const [legend, setLegend] = useState<LegendSnapshot>({
       candle: null,
@@ -123,21 +131,41 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const [axisDims, setAxisDims] = useState<AxisDimensions>({
       rightWidth: 68,
       bottomHeight: 26,
+      totalWidth: 0,
+      totalHeight: 0,
     });
+    const [viewportTick, setViewportTick] = useState(0);
 
-    const syncAxisDimensions = () => {
+    const syncAxisDimensions = useCallback(() => {
       const chart = chartRef.current;
-      if (!chart) {
+      const container = containerRef.current;
+      if (!chart || !container) {
         return;
       }
       const rightWidth = Math.max(56, Math.round(chart.priceScale('right').width()));
       const bottomHeight = Math.max(22, Math.round(chart.timeScale().height()));
+      const totalWidth = Math.floor(container.clientWidth);
+      const totalHeight = Math.floor(container.clientHeight);
       setAxisDims((prev) =>
-        prev.rightWidth === rightWidth && prev.bottomHeight === bottomHeight
+        prev.rightWidth === rightWidth &&
+        prev.bottomHeight === bottomHeight &&
+        prev.totalWidth === totalWidth &&
+        prev.totalHeight === totalHeight
           ? prev
-          : { rightWidth, bottomHeight },
+          : { rightWidth, bottomHeight, totalWidth, totalHeight },
       );
-    };
+    }, []);
+
+    const scheduleOverlaySync = useCallback(() => {
+      if (syncRafRef.current !== null) {
+        return;
+      }
+      syncRafRef.current = window.requestAnimationFrame(() => {
+        syncRafRef.current = null;
+        syncAxisDimensions();
+        setViewportTick((t) => t + 1);
+      });
+    }, [syncAxisDimensions]);
 
     const getLatestSnapshot = (): LegendSnapshot => {
       const list = candlesRef.current;
@@ -280,7 +308,25 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         }
       };
 
+      const handleVisibleRangeChange = () => {
+        scheduleOverlaySync();
+      };
+
+      // Sync SVG overlay during vertical Y-axis dragging and wheel zooming as well.
+      const handlePointerDrag = (event: PointerEvent) => {
+        if (event.buttons > 0) {
+          scheduleOverlaySync();
+        }
+      };
+      const handleWheel = () => {
+        scheduleOverlaySync();
+      };
+
       chart.subscribeCrosshairMove(handleCrosshairMove);
+      chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+      container.addEventListener('pointermove', handlePointerDrag);
+      container.addEventListener('pointerup', scheduleOverlaySync);
+      container.addEventListener('wheel', handleWheel, { passive: true });
 
       const resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -296,16 +342,24 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               minimumWidth: width < MOBILE_BREAKPOINT_PX ? 58 : 68,
             },
           });
-          syncAxisDimensions();
+          scheduleOverlaySync();
         }
       });
 
       resizeObserver.observe(container);
-      syncAxisDimensions();
+      scheduleOverlaySync();
 
       return () => {
+        if (syncRafRef.current !== null) {
+          window.cancelAnimationFrame(syncRafRef.current);
+          syncRafRef.current = null;
+        }
         resizeObserver.disconnect();
         chart.unsubscribeCrosshairMove(handleCrosshairMove);
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
+        container.removeEventListener('pointermove', handlePointerDrag);
+        container.removeEventListener('pointerup', scheduleOverlaySync);
+        container.removeEventListener('wheel', handleWheel);
         priceLineRef.current = null;
         chart.remove();
         chartRef.current = null;
@@ -314,7 +368,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         smaSeriesRef.current = null;
         emaSeriesRef.current = null;
       };
-    }, []);
+    }, [scheduleOverlaySync]);
 
     // Load historical dataset when REST response arrives.
     useEffect(() => {
@@ -345,6 +399,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         }
         setLegend({ candle: null, sma20: null, ema50: null });
         setLatestVolume(null);
+        scheduleOverlaySync();
         return;
       }
 
@@ -452,10 +507,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       setLegend(getLatestSnapshot());
       setLatestVolume(latest.volume);
       onPeriodStatsChange(computePeriodStats(clonedCandles));
-
-      const frameId = window.requestAnimationFrame(syncAxisDimensions);
-      return () => window.cancelAnimationFrame(frameId);
-    }, [candles, datasetVersion, precision, onPeriodStatsChange]);
+      scheduleOverlaySync();
+    }, [candles, datasetVersion, precision, onPeriodStatsChange, scheduleOverlaySync]);
 
     // Toggle series visibility without resetting zoom or data.
     useEffect(() => {
@@ -464,7 +517,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       volumeSeriesRef.current?.applyOptions({ visible: indicators.volume });
     }, [indicators]);
 
-    // Re-enable auto-scaling and fit visible bars on user demand ("Авто").
+    // Re-enable auto-scaling and fit visible bars on user demand ("Auto").
     useEffect(() => {
       if (autoScaleSignal === 0) {
         return;
@@ -475,8 +528,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       }
       chart.priceScale('right').applyOptions({ autoScale: true });
       chart.timeScale().fitContent();
-      syncAxisDimensions();
-    }, [autoScaleSignal]);
+      scheduleOverlaySync();
+    }, [autoScaleSignal, scheduleOverlaySync]);
 
     // Expose imperative WS tick handler so updates never re-render the full candle array.
     useImperativeHandle(ref, () => ({
@@ -498,7 +551,6 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
         const isNewBar = incoming.time > last.time;
         if (isNewBar) {
-          // Advance EMA baseline from the bar that just closed before appending the new bar.
           if (lastEmaRef.current !== null) {
             prevEmaRef.current = lastEmaRef.current;
           }
@@ -537,7 +589,6 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             const multiplier = 2 / (EMA_PERIOD + 1);
             nextEma = (incoming.close - prevEmaRef.current) * multiplier + prevEmaRef.current;
           } else {
-            // Exactly the 50th bar: seed EMA with SMA(50).
             let sum = 0;
             for (let i = list.length - EMA_PERIOD; i < list.length; i += 1) {
               sum += list[i].close;
@@ -567,12 +618,28 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
         setLatestVolume(incoming.volume);
         onPeriodStatsChange(computePeriodStats(list));
+        scheduleOverlaySync();
       },
     }));
+
+    const plotWidth = Math.max(0, axisDims.totalWidth - axisDims.rightWidth);
+    const plotHeight = Math.max(0, axisDims.totalHeight - axisDims.bottomHeight);
 
     return (
       <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
         <div ref={containerRef} className="h-full w-full touch-none" />
+
+        {renderOverlay &&
+          renderOverlay({
+            chart: chartRef.current,
+            series: candleSeriesRef.current,
+            candles: candlesRef.current,
+            plotWidth,
+            plotHeight,
+            rightAxisWidth: axisDims.rightWidth,
+            bottomAxisHeight: axisDims.bottomHeight,
+            viewportTick,
+          })}
 
         <ChartLegend
           symbol={symbol}
@@ -600,7 +667,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/70 backdrop-blur-[1px]">
             <div className="inline-flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] font-medium text-[var(--text-primary)] shadow-sm">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
-              <span>Завантаження графіка...</span>
+              <span>Loading chart...</span>
             </div>
           </div>
         )}
@@ -616,7 +683,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-2 text-[13px] font-semibold text-white transition-transform active:scale-[0.97] hover:bg-[var(--accent-dark-hover)] sm:min-h-0 sm:px-3.5 sm:py-1.5 sm:text-[12px]"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Спробувати ще раз
+                Try again
               </button>
             </div>
           </div>

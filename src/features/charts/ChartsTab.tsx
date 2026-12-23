@@ -14,10 +14,23 @@ import type {
   PeriodStats,
   TimeframeId,
 } from '../../types/market';
+import { ChartOverlay, type ChartOverlayBridge } from '../drawings/ChartOverlay';
+import { DrawingToolbar } from '../drawings/DrawingToolbar';
+import { FibSettingsModal } from '../drawings/FibSettingsModal';
+import { ObjectFloatingToolbar } from '../drawings/ObjectFloatingToolbar';
+import { OrdersPanel } from '../drawings/OrdersPanel';
+import { PositionSettingsModal } from '../drawings/PositionSettingsModal';
+import { useDrawingsStore } from '../drawings/store';
+import {
+  isPositionOrOrder,
+  type GraphicalOrderDrawing,
+  type PositionDrawing,
+  type PricePickRequest,
+} from '../drawings/types';
+import { inferBarIntervalSeconds } from '../drawings/utils/geometry';
 import { CandlestickChart, type CandlestickChartHandle } from './CandlestickChart';
 import { ChartToolbar } from './ChartToolbar';
 import { LivePriceBadge } from './LivePriceBadge';
-import { OrderDrawerPlaceholder } from './OrderDrawerPlaceholder';
 
 interface ChartsTabProps {
   marketType: MarketType;
@@ -41,6 +54,8 @@ export function ChartsTab({
   onPrecisionChange,
 }: ChartsTabProps) {
   const timeframeOption = getTimeframeOption(timeframe);
+  const marketKey = `${marketType}:${symbol}`;
+
   const chartRef = useRef<CandlestickChartHandle | null>(null);
   const requestSeqRef = useRef(0);
   const referencePriceRef = useRef<number | null>(null);
@@ -59,6 +74,11 @@ export function ChartsTab({
   const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
+  const [settingsModalId, setSettingsModalId] = useState<string | null>(null);
+  const [pricePick, setPricePick] = useState<PricePickRequest | null>(null);
+
+  const store = useDrawingsStore(marketKey);
+
   const handleRetry = useCallback(() => {
     setRetryToken((prev) => prev + 1);
   }, []);
@@ -71,12 +91,74 @@ export function ChartsTab({
     setNotice(null);
   }, []);
 
+  const handleFinishTool = useCallback(() => {
+    store.setActiveTool('cursor');
+  }, [store]);
+
+  // Global keyboard shortcuts: Esc, Delete/Backspace, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Ctrl+Y.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (event.key === 'Escape') {
+        if (settingsModalId) {
+          setSettingsModalId(null);
+          return;
+        }
+        if (pricePick) {
+          setPricePick(null);
+          return;
+        }
+        if (store.activeTool !== 'cursor') {
+          store.setActiveTool('cursor');
+          return;
+        }
+        if (!isEditable) {
+          store.setSelectedId(null);
+        }
+        return;
+      }
+
+      if (isEditable) {
+        return;
+      }
+
+      const isMod = event.metaKey || event.ctrlKey;
+      if (isMod && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          store.redo();
+        } else {
+          store.undo();
+        }
+        return;
+      }
+      if (isMod && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        store.redo();
+        return;
+      }
+
+      if ((event.key === 'Delete' || event.key === 'Backspace') && store.selectedId) {
+        event.preventDefault();
+        store.removeDrawing(store.selectedId);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [store, settingsModalId, pricePick]);
+
   useEffect(() => {
     requestSeqRef.current += 1;
     const currentRequestId = requestSeqRef.current;
     const abortController = new AbortController();
 
-    // Tear down any previous WebSocket before loading new market data to prevent race updates.
     if (wsCleanupRef.current) {
       wsCleanupRef.current();
       wsCleanupRef.current = null;
@@ -132,7 +214,6 @@ export function ChartsTab({
         );
         setIsLoading(false);
 
-        // Open WebSocket only after REST history succeeds so invalid tickers never loop.
         wsCleanupRef.current = subscribeToKline({
           category: marketType,
           symbol,
@@ -165,7 +246,7 @@ export function ChartsTab({
         const message =
           err instanceof BybitApiError
             ? err.message
-            : 'Не вдалося завантажити дані графіка. Спробуйте пізніше.';
+            : 'Failed to load chart data. Please try again later.';
 
         setIsLoading(false);
         setError(message);
@@ -195,6 +276,66 @@ export function ChartsTab({
     onPrecisionChange,
   ]);
 
+  const settingsTarget = settingsModalId
+    ? store.drawings.find((d) => d.id === settingsModalId) ?? null
+    : null;
+
+  const latestTime = candles[candles.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+  const barIntervalSec = inferBarIntervalSeconds(candles);
+
+  const handleConvertOrderOrPos = (obj: PositionDrawing | GraphicalOrderDrawing) => {
+    if (obj.type === 'graphical_order') {
+      const step = (livePrice ?? obj.entryPrice) * 0.015;
+      store.convertOrderToPosition(obj.id, barIntervalSec * 20, step);
+    } else {
+      store.convertPositionToOrder(obj.id);
+    }
+  };
+
+  const renderOverlay = useCallback(
+    (bridge: ChartOverlayBridge) => (
+      <>
+        <ChartOverlay
+          bridge={bridge}
+          symbol={symbol}
+          precision={precision}
+          drawings={store.drawings}
+          activeTool={store.activeTool}
+          selectedId={store.selectedId}
+          magnetEnabled={store.magnetEnabled}
+          hideAll={store.hideAll}
+          lockAll={store.lockAll}
+          fibTemplate={store.fibTemplate}
+          defaultRisk={store.defaultRisk}
+          pricePick={pricePick}
+          onAddDrawing={store.addDrawing}
+          onUpdateDrawing={store.updateDrawing}
+          onCommitHistorySnapshot={store.commitHistorySnapshot}
+          onRemoveDrawing={store.removeDrawing}
+          onSelectDrawing={store.setSelectedId}
+          onFinishTool={handleFinishTool}
+          onOpenSettings={(id) => setSettingsModalId(id)}
+        />
+        {store.selectedDrawing && !store.hideAll && (
+          <ObjectFloatingToolbar
+            drawing={store.selectedDrawing}
+            onUpdate={(updater) => store.updateDrawing(store.selectedDrawing!.id, updater)}
+            onOpenSettings={() => setSettingsModalId(store.selectedDrawing!.id)}
+            onDuplicate={() =>
+              store.duplicateDrawing(
+                store.selectedDrawing!.id,
+                (livePrice ?? 0) * 0.005,
+                barIntervalSec * 3,
+              )
+            }
+            onDelete={() => store.removeDrawing(store.selectedDrawing!.id)}
+          />
+        )}
+      </>
+    ),
+    [symbol, precision, store, pricePick, handleFinishTool, livePrice, barIntervalSec],
+  );
+
   return (
     <main
       id="panel-charts"
@@ -221,7 +362,31 @@ export function ChartsTab({
         onToggleOrderPanel={() => setIsOrderPanelOpen((prev) => !prev)}
       />
 
-      <div className="flex flex-1 min-h-0 overflow-hidden border-t-0">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <DrawingToolbar
+          activeTool={store.activeTool}
+          onSelectTool={(tool) => {
+            setPricePick(null);
+            store.setActiveTool(tool);
+          }}
+          magnetEnabled={store.magnetEnabled}
+          onToggleMagnet={() => store.setMagnetEnabled((prev) => !prev)}
+          hideAll={store.hideAll}
+          onToggleHideAll={() => store.setHideAll((prev) => !prev)}
+          lockAll={store.lockAll}
+          onToggleLockAll={() => store.setLockAll((prev) => !prev)}
+          canUndo={store.canUndo}
+          canRedo={store.canRedo}
+          onUndo={store.undo}
+          onRedo={store.redo}
+          hasSelection={store.selectedId !== null}
+          onDeleteSelected={() => {
+            if (store.selectedId) store.removeDrawing(store.selectedId);
+          }}
+          drawingsCount={store.drawings.length}
+          onClearAll={store.clearAll}
+        />
+
         <CandlestickChart
           ref={chartRef}
           symbol={symbol}
@@ -236,12 +401,145 @@ export function ChartsTab({
           error={error}
           onRetry={handleRetry}
           onPeriodStatsChange={onPeriodStatsChange}
+          renderOverlay={renderOverlay}
         />
 
         {isOrderPanelOpen && (
-          <OrderDrawerPlaceholder onClose={() => setIsOrderPanelOpen(false)} />
+          <OrdersPanel
+            symbol={symbol}
+            precision={precision}
+            latestPrice={livePrice}
+            latestTime={latestTime}
+            drawings={store.drawings}
+            selectedId={store.selectedId}
+            defaultRisk={store.defaultRisk}
+            onDefaultRiskChange={store.setDefaultRisk}
+            onAddOrder={(order) => store.addDrawing(order)}
+            onSelectDrawing={(id) => store.setSelectedId(id)}
+            onToggleVisibility={(id) =>
+              store.updateDrawing(id, (obj) => ({ ...obj, visible: !obj.visible }))
+            }
+            onConvert={handleConvertOrderOrPos}
+            onOpenSettings={(id) => setSettingsModalId(id)}
+            onDelete={(id) => store.removeDrawing(id)}
+            activePick={pricePick}
+            onStartPick={(req) => {
+              if (req) store.setActiveTool('cursor');
+              setPricePick(req);
+            }}
+            onClose={() => {
+              setPricePick(null);
+              setIsOrderPanelOpen(false);
+            }}
+          />
         )}
       </div>
+
+      {/* Settings Modals */}
+      {settingsTarget && settingsTarget.type === 'fibonacci' && (
+        <FibSettingsModal
+          initialSettings={settingsTarget.fib}
+          onChange={(nextFib) =>
+            store.updateDrawing(
+              settingsTarget.id,
+              (obj) => (obj.type === 'fibonacci' ? { ...obj, fib: nextFib } : obj),
+              false,
+            )
+          }
+          onSaveAsDefault={store.saveFibTemplate}
+          onResetDefaults={store.resetFibTemplate}
+          onClose={() => setSettingsModalId(null)}
+        />
+      )}
+
+      {settingsTarget && isPositionOrOrder(settingsTarget) && (
+        <PositionSettingsModal
+          drawing={settingsTarget}
+          symbol={symbol}
+          precision={precision}
+          onUpdate={(next) => store.updateDrawing(settingsTarget.id, () => next, false)}
+          onClose={() => setSettingsModalId(null)}
+        />
+      )}
+
+      {settingsTarget && (settingsTarget.type === 'rectangle' || settingsTarget.type === 'text') && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3">
+          <div
+            aria-hidden="true"
+            onClick={() => setSettingsModalId(null)}
+            className="fixed inset-0 bg-black/30"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={settingsTarget.type === 'text' ? 'Edit text note' : 'Edit zone label'}
+            className="relative z-10 w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xl"
+          >
+            <h2 className="mb-2 text-[14px] font-semibold text-[var(--text-primary)]">
+              {settingsTarget.type === 'text' ? 'Edit Text Note' : 'Rectangle Zone Label'}
+            </h2>
+            <input
+              type="text"
+              autoFocus
+              value={settingsTarget.type === 'text' ? settingsTarget.text : settingsTarget.label}
+              placeholder={settingsTarget.type === 'text' ? 'Enter note...' : 'Optional zone label (e.g. OB)...'}
+              onChange={(e) => {
+                const value = e.target.value;
+                store.updateDrawing(
+                  settingsTarget.id,
+                  (obj) => {
+                    if (obj.type === 'text') return { ...obj, text: value };
+                    if (obj.type === 'rectangle') return { ...obj, label: value };
+                    return obj;
+                  },
+                  false,
+                );
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  setSettingsModalId(null);
+                }
+              }}
+              className="w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent-dark)] focus:outline-none"
+            />
+            {settingsTarget.type === 'rectangle' && (
+              <div className="mt-3 space-y-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Fill Opacity</span>
+                  <span className="font-semibold tabular-nums">
+                    {Math.round((settingsTarget.style.fillOpacity ?? 0.14) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.5}
+                  step={0.02}
+                  value={settingsTarget.style.fillOpacity ?? 0.14}
+                  onChange={(e) => {
+                    const opacity = Number(e.target.value);
+                    store.updateDrawing(
+                      settingsTarget.id,
+                      (obj) => ({ ...obj, style: { ...obj.style, fillOpacity: opacity } }),
+                      false,
+                    );
+                  }}
+                  className="w-full accent-[var(--accent-dark)]"
+                />
+              </div>
+            )}
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSettingsModalId(null)}
+                className="rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

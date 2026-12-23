@@ -10,7 +10,7 @@ export function TabsBar({ activeTab, onTabChange }: TabsBarProps) {
   return (
     <nav
       role="tablist"
-      aria-label="Розділи термінала"
+      aria-label="Terminal sections"
       className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
     >
       {APP_TABS.map((tab) => {

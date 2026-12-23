@@ -16,36 +16,36 @@ export function StatusBar({ activeTab, stats, precision, streamTopic }: StatusBa
           stats ? (
             <>
               <span className="shrink-0">
-                <span className="text-[#9ca3af] sm:hidden">Макс: </span>
-                <span className="hidden text-[#9ca3af] sm:inline">Макс (період): </span>
+                <span className="text-[#9ca3af] sm:hidden">High: </span>
+                <span className="hidden text-[#9ca3af] sm:inline">High (period): </span>
                 <span className="font-semibold text-white">
                   {formatPrice(stats.maxHigh, precision)}
                 </span>
               </span>
               <span className="shrink-0">
-                <span className="text-[#9ca3af] sm:hidden">Мін: </span>
-                <span className="hidden text-[#9ca3af] sm:inline">Мін (період): </span>
+                <span className="text-[#9ca3af] sm:hidden">Low: </span>
+                <span className="hidden text-[#9ca3af] sm:inline">Low (period): </span>
                 <span className="font-semibold text-white">
                   {formatPrice(stats.minLow, precision)}
                 </span>
               </span>
               <span className="shrink-0">
-                <span className="text-[#9ca3af] sm:hidden">Об'єм: </span>
-                <span className="hidden text-[#9ca3af] sm:inline">Сумарний об'єм: </span>
+                <span className="text-[#9ca3af] sm:hidden">Vol: </span>
+                <span className="hidden text-[#9ca3af] sm:inline">Total Volume: </span>
                 <span className="font-semibold text-white">
                   {formatCompactVolume(stats.totalVolume)}
                 </span>
               </span>
               <span className="shrink-0">
-                <span className="text-[#9ca3af]">Свічок: </span>
+                <span className="text-[#9ca3af]">Bars: </span>
                 <span className="font-semibold text-white">{stats.candleCount}</span>
               </span>
             </>
           ) : (
-            <span className="text-[#9ca3af]">Очікування ринкових даних...</span>
+            <span className="text-[#9ca3af]">Waiting for market data...</span>
           )
         ) : (
-          <span className="text-[#9ca3af]">Аналітика</span>
+          <span className="text-[#9ca3af]">Analytics</span>
         )}
       </div>
 
@@ -53,7 +53,7 @@ export function StatusBar({ activeTab, stats, precision, streamTopic }: StatusBa
         {activeTab === 'charts' && (
           <>
             <span className="hidden text-[#9ca3af] sm:inline">
-              Підписано: <span className="text-[#e5e7eb]">{streamTopic}</span>
+              Subscribed: <span className="text-[#e5e7eb]">{streamTopic}</span>
             </span>
             <span className="hidden text-white/20 sm:inline" aria-hidden="true">
               |

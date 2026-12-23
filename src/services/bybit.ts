@@ -21,12 +21,12 @@ const RECONNECT_DELAYS_MS = [1_500, 3_000, 5_000];
 export const QUICK_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT'] as const;
 
 export const TIMEFRAMES: TimeframeOption[] = [
-  { id: '1m', label: '1м', bybitInterval: '1' },
-  { id: '5m', label: '5м', bybitInterval: '5' },
-  { id: '15m', label: '15м', bybitInterval: '15' },
-  { id: '1h', label: '1г', bybitInterval: '60' },
-  { id: '4h', label: '4г', bybitInterval: '240' },
-  { id: '1d', label: '1д', bybitInterval: 'D' },
+  { id: '1m', label: '1m', bybitInterval: '1' },
+  { id: '5m', label: '5m', bybitInterval: '5' },
+  { id: '15m', label: '15m', bybitInterval: '15' },
+  { id: '1h', label: '1h', bybitInterval: '60' },
+  { id: '4h', label: '4h', bybitInterval: '240' },
+  { id: '1d', label: '1d', bybitInterval: 'D' },
 ];
 
 export function getTimeframeOption(id: TimeframeId): TimeframeOption {
@@ -38,7 +38,7 @@ export function getStreamTopic(interval: BybitInterval, symbol: string): string 
 }
 
 export function getMarketLabel(marketType: MarketType): string {
-  return marketType === 'linear' ? "Ф'ючерси" : 'Спот';
+  return marketType === 'linear' ? 'Futures' : 'Spot';
 }
 
 export class BybitApiError extends Error {
@@ -123,11 +123,11 @@ export async function fetchKlines({
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
     }
-    throw new BybitApiError('Не вдалося підключитися до Bybit API. Перевірте мережу.');
+    throw new BybitApiError('Failed to connect to Bybit API. Please check your network.');
   }
 
   if (!response.ok) {
-    throw new BybitApiError(`Помилка сервера Bybit (HTTP ${response.status}).`);
+    throw new BybitApiError(`Bybit server error (HTTP ${response.status}).`);
   }
 
   const payload = (await response.json()) as BybitResponse<BybitKlineResult>;
@@ -137,8 +137,8 @@ export async function fetchKlines({
       payload.retCode === 10001 || payload.retMsg.toLowerCase().includes('symbol');
     throw new BybitApiError(
       invalid
-        ? `Тікер «${normalizedSymbol}» не знайдено на ринку ${getMarketLabel(category)} Bybit.`
-        : `Помилка Bybit API: ${payload.retMsg}`,
+        ? `Ticker "${normalizedSymbol}" was not found on Bybit ${getMarketLabel(category)}.`
+        : `Bybit API error: ${payload.retMsg}`,
       { code: payload.retCode, isInvalidSymbol: invalid },
     );
   }
@@ -146,7 +146,7 @@ export async function fetchKlines({
   const rows = payload.result?.list ?? [];
   if (rows.length === 0) {
     throw new BybitApiError(
-      `Тікер «${normalizedSymbol}» не знайдено на ринку ${getMarketLabel(category)} Bybit.`,
+      `Ticker "${normalizedSymbol}" was not found on Bybit ${getMarketLabel(category)}.`,
       { isInvalidSymbol: true },
     );
   }
