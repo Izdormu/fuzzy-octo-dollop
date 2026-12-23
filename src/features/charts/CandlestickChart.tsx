@@ -165,6 +165,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const onAutoScaleChangeRef = useRef(onAutoScaleChange);
     const interactionLockedRef = useRef(interactionLocked);
     const emptyTapDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+    const lastPriceAxisTapRef = useRef<{ time: number; y: number } | null>(null);
+    const resetCameraToLatestPriceRef = useRef<() => void>(() => {});
     const axisDimsRef = useRef<AxisDimensions>({
       rightWidth: 68,
       bottomHeight: 26,
@@ -239,6 +241,43 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         setViewportTick((t) => t + 1);
       });
     }, [syncAxisDimensions, syncAutoScaleState]);
+
+    const resetCameraToLatestPrice = useCallback(() => {
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+      const list = candlesRef.current;
+      chart.priceScale('right').applyOptions({ autoScale: true });
+      chart.priceScale('volume').applyOptions({ autoScale: true });
+
+      if (list.length > 0) {
+        const containerWidth = containerRef.current?.clientWidth ?? 1280;
+        const visibleBars =
+          containerWidth < MOBILE_BREAKPOINT_PX
+            ? DEFAULT_VISIBLE_BARS_MOBILE
+            : DEFAULT_VISIBLE_BARS_DESKTOP;
+        if (list.length > visibleBars) {
+          chart.timeScale().setVisibleLogicalRange({
+            from: list.length - visibleBars,
+            to: list.length + 6,
+          });
+        } else {
+          chart.timeScale().fitContent();
+        }
+        chart.timeScale().scrollToRealTime();
+      }
+
+      chart.priceScale('right').applyOptions({ autoScale: true });
+      window.requestAnimationFrame(() => {
+        syncAutoScaleState();
+        scheduleOverlaySync();
+      });
+    }, [syncAutoScaleState, scheduleOverlaySync]);
+
+    useEffect(() => {
+      resetCameraToLatestPriceRef.current = resetCameraToLatestPrice;
+    }, [resetCameraToLatestPrice]);
 
     const getLatestSnapshot = (): LegendSnapshot => {
       const list = candlesRef.current;
@@ -416,7 +455,20 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         }
         scheduleOverlaySync();
       };
-      const handleDblClick = () => {
+      const handleDblClick = (event: MouseEvent) => {
+        const rect = container.getBoundingClientRect();
+        const localX = event.clientX - rect.left;
+        const localY = event.clientY - rect.top;
+        const dims = axisDimsRef.current;
+        const plotW = Math.max(0, dims.totalWidth - dims.rightWidth);
+        const plotH = Math.max(0, dims.totalHeight - dims.bottomHeight);
+        if (!interactionLockedRef.current && localX > plotW && localY >= 0 && localY < plotH) {
+          resetCameraToLatestPriceRef.current();
+          window.requestAnimationFrame(() => {
+            resetCameraToLatestPriceRef.current();
+          });
+          return;
+        }
         window.requestAnimationFrame(() => {
           syncAutoScaleState();
           scheduleOverlaySync();
@@ -445,15 +497,35 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           return;
         }
         const dist = Math.hypot(event.clientX - down.x, event.clientY - down.y);
-        if (dist >= 7) {
-          return;
-        }
         const rect = container.getBoundingClientRect();
         const localX = event.clientX - rect.left;
         const localY = event.clientY - rect.top;
         const dims = axisDimsRef.current;
         const maxPlotX = Math.max(0, dims.totalWidth - dims.rightWidth);
         const maxPlotY = Math.max(0, dims.totalHeight - dims.bottomHeight);
+
+        if (
+          !interactionLockedRef.current &&
+          event.pointerType !== 'mouse' &&
+          dist < 10 &&
+          localX > maxPlotX &&
+          localY >= 0 &&
+          localY <= maxPlotY
+        ) {
+          const now = Date.now();
+          const prev = lastPriceAxisTapRef.current;
+          if (prev && now - prev.time < 360 && Math.abs(localY - prev.y) < 36) {
+            lastPriceAxisTapRef.current = null;
+            resetCameraToLatestPriceRef.current();
+            return;
+          }
+          lastPriceAxisTapRef.current = { time: now, y: localY };
+          return;
+        }
+
+        if (dist >= 7) {
+          return;
+        }
         if (localX >= 0 && localX <= maxPlotX && localY >= 0 && localY <= maxPlotY) {
           onEmptyPlotTapRef.current?.();
         }
@@ -575,6 +647,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           candleSeries.removePriceLine(priceLineRef.current);
           priceLineRef.current = null;
         }
+        chart.priceScale('right').applyOptions({ autoScale: true });
+        syncAutoScaleState();
         setLegend({ candle: null, sma20: null, ema50: null });
         setLatestVolume(null);
         scheduleOverlaySync();
@@ -593,6 +667,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       });
 
       const clonedCandles = candles.slice();
+      const latest = clonedCandles[clonedCandles.length - 1];
       const smaPoints = calculateSMA(clonedCandles, SMA_PERIOD);
       const emaPoints = calculateEMA(clonedCandles, EMA_PERIOD);
 
@@ -621,6 +696,11 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       lastSmaRef.current = smaPoints.length > 0 ? smaPoints[smaPoints.length - 1].value : null;
       lastEmaRef.current = emaPoints.length > 0 ? emaPoints[emaPoints.length - 1].value : null;
       prevEmaRef.current = emaPoints.length > 1 ? emaPoints[emaPoints.length - 2].value : null;
+
+      // Update the existing price line before setData so the previous symbol's price never skews scaling.
+      if (priceLineRef.current) {
+        priceLineRef.current.applyOptions({ price: latest.close });
+      }
 
       candleSeries.setData(
         clonedCandles.map((c) => ({
@@ -651,7 +731,6 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         })),
       );
 
-      const latest = clonedCandles[clonedCandles.length - 1];
       if (!priceLineRef.current) {
         priceLineRef.current = candleSeries.createPriceLine({
           price: latest.close,
@@ -663,30 +742,21 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           axisLabelTextColor: '#ffffff',
           title: '',
         });
-      } else {
-        priceLineRef.current.applyOptions({ price: latest.close });
       }
 
-      const containerWidth = containerRef.current?.clientWidth ?? 1280;
-      const visibleBars =
-        containerWidth < MOBILE_BREAKPOINT_PX
-          ? DEFAULT_VISIBLE_BARS_MOBILE
-          : DEFAULT_VISIBLE_BARS_DESKTOP;
-
-      if (clonedCandles.length > visibleBars) {
-        chart.timeScale().setVisibleLogicalRange({
-          from: clonedCandles.length - visibleBars,
-          to: clonedCandles.length + 6,
-        });
-      } else {
-        chart.timeScale().fitContent();
-      }
-
+      resetCameraToLatestPrice();
       setLegend(getLatestSnapshot());
       setLatestVolume(latest.volume);
       onPeriodStatsChange(computePeriodStats(clonedCandles));
-      scheduleOverlaySync();
-    }, [candles, datasetVersion, precision, onPeriodStatsChange, scheduleOverlaySync]);
+    }, [
+      candles,
+      datasetVersion,
+      precision,
+      onPeriodStatsChange,
+      scheduleOverlaySync,
+      syncAutoScaleState,
+      resetCameraToLatestPrice,
+    ]);
 
     // Toggle series visibility without resetting zoom or data.
     useEffect(() => {
