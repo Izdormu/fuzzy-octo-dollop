@@ -1,0 +1,627 @@
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import {
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  TickMarkType,
+  createChart,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type Time,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import type {
+  Candle,
+  IndicatorSettings,
+  LegendSnapshot,
+  MarketType,
+  PeriodStats,
+} from '../../types/market';
+import { formatVolume } from '../../utils/formatters';
+import { calculateEMA, calculateSMA, computePeriodStats } from '../../utils/indicators';
+import { ChartLegend } from './ChartLegend';
+
+const SMA_PERIOD = 20;
+const EMA_PERIOD = 50;
+const DEFAULT_VISIBLE_BARS_MOBILE = 60;
+const DEFAULT_VISIBLE_BARS_DESKTOP = 140;
+const MOBILE_BREAKPOINT_PX = 640;
+
+export interface CandlestickChartHandle {
+  applyLiveCandle: (candle: Candle) => void;
+}
+
+interface CandlestickChartProps {
+  symbol: string;
+  marketType: MarketType;
+  timeframeLabel: string;
+  precision: number;
+  candles: Candle[];
+  datasetVersion: number;
+  indicators: IndicatorSettings;
+  autoScaleSignal: number;
+  isLoading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onPeriodStatsChange: (stats: PeriodStats | null) => void;
+}
+
+interface AxisDimensions {
+  rightWidth: number;
+  bottomHeight: number;
+}
+
+function formatTickMark(time: Time, tickMarkType: TickMarkType): string | null {
+  if (typeof time !== 'number') {
+    return null;
+  }
+  const date = new Date(time * 1000);
+  if (tickMarkType === TickMarkType.Year) {
+    return String(date.getFullYear());
+  }
+  if (tickMarkType === TickMarkType.Month) {
+    return date.toLocaleDateString('uk-UA', { month: 'short' });
+  }
+  if (tickMarkType === TickMarkType.DayOfMonth) {
+    return String(date.getDate());
+  }
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(
+  function CandlestickChart(
+    {
+      symbol,
+      marketType,
+      timeframeLabel,
+      precision,
+      candles,
+      datasetVersion,
+      indicators,
+      autoScaleSignal,
+      isLoading,
+      error,
+      onRetry,
+      onPeriodStatsChange,
+    },
+    ref,
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const chartRef = useRef<IChartApi | null>(null);
+    const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+    const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+    const smaSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+    const emaSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+    const priceLineRef = useRef<IPriceLine | null>(null);
+
+    const candlesRef = useRef<Candle[]>([]);
+    const lookupRef = useRef<Map<number, LegendSnapshot>>(new Map());
+    const hoveredTimeRef = useRef<number | null>(null);
+    const lastSmaRef = useRef<number | null>(null);
+    const lastEmaRef = useRef<number | null>(null);
+    const prevEmaRef = useRef<number | null>(null);
+
+    const [legend, setLegend] = useState<LegendSnapshot>({
+      candle: null,
+      sma20: null,
+      ema50: null,
+    });
+    const [latestVolume, setLatestVolume] = useState<number | null>(null);
+    const [axisDims, setAxisDims] = useState<AxisDimensions>({
+      rightWidth: 68,
+      bottomHeight: 26,
+    });
+
+    const syncAxisDimensions = () => {
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+      const rightWidth = Math.max(56, Math.round(chart.priceScale('right').width()));
+      const bottomHeight = Math.max(22, Math.round(chart.timeScale().height()));
+      setAxisDims((prev) =>
+        prev.rightWidth === rightWidth && prev.bottomHeight === bottomHeight
+          ? prev
+          : { rightWidth, bottomHeight },
+      );
+    };
+
+    const getLatestSnapshot = (): LegendSnapshot => {
+      const list = candlesRef.current;
+      if (list.length === 0) {
+        return { candle: null, sma20: null, ema50: null };
+      }
+      const latest = list[list.length - 1];
+      return lookupRef.current.get(latest.time) ?? {
+        candle: latest,
+        sma20: lastSmaRef.current,
+        ema50: lastEmaRef.current,
+      };
+    };
+
+    // Initialize chart instance once and keep it resized via ResizeObserver.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) {
+        return;
+      }
+
+      const chart = createChart(container, {
+        width: container.clientWidth,
+        height: container.clientHeight,
+        layout: {
+          background: { type: ColorType.Solid, color: '#f0f1f3' },
+          textColor: '#4b5563',
+          fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          fontSize: 11,
+          attributionLogo: false,
+        },
+        grid: {
+          vertLines: { color: '#e2e4e7' },
+          horzLines: { color: '#e2e4e7' },
+        },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: {
+            color: '#9ca3af',
+            width: 1,
+            style: LineStyle.Dashed,
+            labelBackgroundColor: '#1c1d1f',
+          },
+          horzLine: {
+            color: '#9ca3af',
+            width: 1,
+            style: LineStyle.Dashed,
+            labelBackgroundColor: '#1c1d1f',
+          },
+        },
+        rightPriceScale: {
+          borderColor: '#c5c9d0',
+          minimumWidth: container.clientWidth < MOBILE_BREAKPOINT_PX ? 58 : 68,
+          scaleMargins: {
+            top: 0.08,
+            bottom: 0.16,
+          },
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: false,
+        },
+        handleScale: {
+          axisPressedMouseMove: true,
+          mouseWheel: true,
+          pinch: true,
+        },
+        timeScale: {
+          borderColor: '#c5c9d0',
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 6,
+          tickMarkFormatter: formatTickMark,
+        },
+      });
+
+      const volumeSeries = chart.addSeries(HistogramSeries, {
+        priceScaleId: 'volume',
+        priceFormat: { type: 'volume' },
+        color: 'rgba(140, 145, 155, 0.30)',
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+
+      chart.priceScale('volume').applyOptions({
+        scaleMargins: {
+          top: 0.78,
+          bottom: 0,
+        },
+      });
+
+      const smaSeries = chart.addSeries(LineSeries, {
+        color: '#4b5563',
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: true,
+        crosshairMarkerRadius: 3,
+      });
+
+      const emaSeries = chart.addSeries(LineSeries, {
+        color: '#9ca3af',
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: true,
+        crosshairMarkerRadius: 3,
+      });
+
+      const candleSeries = chart.addSeries(CandlestickSeries, {
+        upColor: '#ffffff',
+        downColor: '#1a1b1d',
+        borderVisible: true,
+        borderUpColor: '#1a1b1d',
+        borderDownColor: '#1a1b1d',
+        wickUpColor: '#1a1b1d',
+        wickDownColor: '#1a1b1d',
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+
+      chartRef.current = chart;
+      candleSeriesRef.current = candleSeries;
+      volumeSeriesRef.current = volumeSeries;
+      smaSeriesRef.current = smaSeries;
+      emaSeriesRef.current = emaSeries;
+
+      const handleCrosshairMove = (param: { time?: Time }) => {
+        if (typeof param.time !== 'number') {
+          hoveredTimeRef.current = null;
+          setLegend(getLatestSnapshot());
+          return;
+        }
+        hoveredTimeRef.current = param.time;
+        const point = lookupRef.current.get(param.time);
+        if (point) {
+          setLegend(point);
+        }
+      };
+
+      chart.subscribeCrosshairMove(handleCrosshairMove);
+
+      const resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) {
+          return;
+        }
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          chart.applyOptions({
+            width: Math.floor(width),
+            height: Math.floor(height),
+            rightPriceScale: {
+              minimumWidth: width < MOBILE_BREAKPOINT_PX ? 58 : 68,
+            },
+          });
+          syncAxisDimensions();
+        }
+      });
+
+      resizeObserver.observe(container);
+      syncAxisDimensions();
+
+      return () => {
+        resizeObserver.disconnect();
+        chart.unsubscribeCrosshairMove(handleCrosshairMove);
+        priceLineRef.current = null;
+        chart.remove();
+        chartRef.current = null;
+        candleSeriesRef.current = null;
+        volumeSeriesRef.current = null;
+        smaSeriesRef.current = null;
+        emaSeriesRef.current = null;
+      };
+    }, []);
+
+    // Load historical dataset when REST response arrives.
+    useEffect(() => {
+      const chart = chartRef.current;
+      const candleSeries = candleSeriesRef.current;
+      const volumeSeries = volumeSeriesRef.current;
+      const smaSeries = smaSeriesRef.current;
+      const emaSeries = emaSeriesRef.current;
+
+      if (!chart || !candleSeries || !volumeSeries || !smaSeries || !emaSeries) {
+        return;
+      }
+
+      if (candles.length === 0) {
+        candlesRef.current = [];
+        lookupRef.current.clear();
+        hoveredTimeRef.current = null;
+        lastSmaRef.current = null;
+        lastEmaRef.current = null;
+        prevEmaRef.current = null;
+        candleSeries.setData([]);
+        volumeSeries.setData([]);
+        smaSeries.setData([]);
+        emaSeries.setData([]);
+        if (priceLineRef.current) {
+          candleSeries.removePriceLine(priceLineRef.current);
+          priceLineRef.current = null;
+        }
+        setLegend({ candle: null, sma20: null, ema50: null });
+        setLatestVolume(null);
+        return;
+      }
+
+      const minMove = Number((1 / Math.pow(10, precision)).toFixed(precision));
+      candleSeries.applyOptions({
+        priceFormat: { type: 'price', precision, minMove },
+      });
+      smaSeries.applyOptions({
+        priceFormat: { type: 'price', precision, minMove },
+      });
+      emaSeries.applyOptions({
+        priceFormat: { type: 'price', precision, minMove },
+      });
+
+      const clonedCandles = candles.slice();
+      const smaPoints = calculateSMA(clonedCandles, SMA_PERIOD);
+      const emaPoints = calculateEMA(clonedCandles, EMA_PERIOD);
+
+      const smaByTime = new Map<number, number>();
+      for (let i = 0; i < smaPoints.length; i += 1) {
+        smaByTime.set(smaPoints[i].time, smaPoints[i].value);
+      }
+      const emaByTime = new Map<number, number>();
+      for (let i = 0; i < emaPoints.length; i += 1) {
+        emaByTime.set(emaPoints[i].time, emaPoints[i].value);
+      }
+
+      const lookup = new Map<number, LegendSnapshot>();
+      for (let i = 0; i < clonedCandles.length; i += 1) {
+        const c = clonedCandles[i];
+        lookup.set(c.time, {
+          candle: c,
+          sma20: smaByTime.get(c.time) ?? null,
+          ema50: emaByTime.get(c.time) ?? null,
+        });
+      }
+
+      candlesRef.current = clonedCandles;
+      lookupRef.current = lookup;
+      hoveredTimeRef.current = null;
+      lastSmaRef.current = smaPoints.length > 0 ? smaPoints[smaPoints.length - 1].value : null;
+      lastEmaRef.current = emaPoints.length > 0 ? emaPoints[emaPoints.length - 1].value : null;
+      prevEmaRef.current = emaPoints.length > 1 ? emaPoints[emaPoints.length - 2].value : null;
+
+      candleSeries.setData(
+        clonedCandles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
+      volumeSeries.setData(
+        clonedCandles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: 'rgba(140, 145, 155, 0.30)',
+        })),
+      );
+      smaSeries.setData(
+        smaPoints.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.value,
+        })),
+      );
+      emaSeries.setData(
+        emaPoints.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.value,
+        })),
+      );
+
+      const latest = clonedCandles[clonedCandles.length - 1];
+      if (!priceLineRef.current) {
+        priceLineRef.current = candleSeries.createPriceLine({
+          price: latest.close,
+          color: '#6b7280',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          axisLabelColor: '#6b7280',
+          axisLabelTextColor: '#ffffff',
+          title: '',
+        });
+      } else {
+        priceLineRef.current.applyOptions({ price: latest.close });
+      }
+
+      const containerWidth = containerRef.current?.clientWidth ?? 1280;
+      const visibleBars =
+        containerWidth < MOBILE_BREAKPOINT_PX
+          ? DEFAULT_VISIBLE_BARS_MOBILE
+          : DEFAULT_VISIBLE_BARS_DESKTOP;
+
+      if (clonedCandles.length > visibleBars) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: clonedCandles.length - visibleBars,
+          to: clonedCandles.length + 6,
+        });
+      } else {
+        chart.timeScale().fitContent();
+      }
+
+      setLegend(getLatestSnapshot());
+      setLatestVolume(latest.volume);
+      onPeriodStatsChange(computePeriodStats(clonedCandles));
+
+      const frameId = window.requestAnimationFrame(syncAxisDimensions);
+      return () => window.cancelAnimationFrame(frameId);
+    }, [candles, datasetVersion, precision, onPeriodStatsChange]);
+
+    // Toggle series visibility without resetting zoom or data.
+    useEffect(() => {
+      smaSeriesRef.current?.applyOptions({ visible: indicators.sma20 });
+      emaSeriesRef.current?.applyOptions({ visible: indicators.ema50 });
+      volumeSeriesRef.current?.applyOptions({ visible: indicators.volume });
+    }, [indicators]);
+
+    // Re-enable auto-scaling and fit visible bars on user demand ("Авто").
+    useEffect(() => {
+      if (autoScaleSignal === 0) {
+        return;
+      }
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+      chart.priceScale('right').applyOptions({ autoScale: true });
+      chart.timeScale().fitContent();
+      syncAxisDimensions();
+    }, [autoScaleSignal]);
+
+    // Expose imperative WS tick handler so updates never re-render the full candle array.
+    useImperativeHandle(ref, () => ({
+      applyLiveCandle(incoming: Candle) {
+        const candleSeries = candleSeriesRef.current;
+        const volumeSeries = volumeSeriesRef.current;
+        const smaSeries = smaSeriesRef.current;
+        const emaSeries = emaSeriesRef.current;
+        const list = candlesRef.current;
+
+        if (!candleSeries || !volumeSeries || !smaSeries || !emaSeries || list.length === 0) {
+          return;
+        }
+
+        const last = list[list.length - 1];
+        if (incoming.time < last.time) {
+          return;
+        }
+
+        const isNewBar = incoming.time > last.time;
+        if (isNewBar) {
+          // Advance EMA baseline from the bar that just closed before appending the new bar.
+          if (lastEmaRef.current !== null) {
+            prevEmaRef.current = lastEmaRef.current;
+          }
+          list.push(incoming);
+        } else {
+          list[list.length - 1] = incoming;
+        }
+
+        const timestamp = incoming.time as UTCTimestamp;
+        candleSeries.update({
+          time: timestamp,
+          open: incoming.open,
+          high: incoming.high,
+          low: incoming.low,
+          close: incoming.close,
+        });
+        volumeSeries.update({
+          time: timestamp,
+          value: incoming.volume,
+          color: 'rgba(140, 145, 155, 0.30)',
+        });
+
+        let nextSma: number | null = null;
+        if (list.length >= SMA_PERIOD) {
+          let sum = 0;
+          for (let i = list.length - SMA_PERIOD; i < list.length; i += 1) {
+            sum += list[i].close;
+          }
+          nextSma = sum / SMA_PERIOD;
+          smaSeries.update({ time: timestamp, value: nextSma });
+        }
+
+        let nextEma: number | null = null;
+        if (list.length >= EMA_PERIOD) {
+          if (prevEmaRef.current !== null) {
+            const multiplier = 2 / (EMA_PERIOD + 1);
+            nextEma = (incoming.close - prevEmaRef.current) * multiplier + prevEmaRef.current;
+          } else {
+            // Exactly the 50th bar: seed EMA with SMA(50).
+            let sum = 0;
+            for (let i = list.length - EMA_PERIOD; i < list.length; i += 1) {
+              sum += list[i].close;
+            }
+            nextEma = sum / EMA_PERIOD;
+          }
+          emaSeries.update({ time: timestamp, value: nextEma });
+        }
+
+        lastSmaRef.current = nextSma;
+        lastEmaRef.current = nextEma;
+
+        const snapshot: LegendSnapshot = {
+          candle: incoming,
+          sma20: nextSma,
+          ema50: nextEma,
+        };
+        lookupRef.current.set(incoming.time, snapshot);
+
+        if (priceLineRef.current) {
+          priceLineRef.current.applyOptions({ price: incoming.close });
+        }
+
+        if (hoveredTimeRef.current === null || hoveredTimeRef.current === incoming.time) {
+          setLegend(snapshot);
+        }
+
+        setLatestVolume(incoming.volume);
+        onPeriodStatsChange(computePeriodStats(list));
+      },
+    }));
+
+    return (
+      <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
+        <div ref={containerRef} className="h-full w-full touch-none" />
+
+        <ChartLegend
+          symbol={symbol}
+          timeframeLabel={timeframeLabel}
+          marketType={marketType}
+          precision={precision}
+          indicators={indicators}
+          snapshot={legend}
+        />
+
+        {indicators.volume && latestVolume !== null && !error && (
+          <div
+            id="volume-axis-badge"
+            style={{
+              width: `${axisDims.rightWidth}px`,
+              bottom: `${axisDims.bottomHeight}px`,
+            }}
+            className="pointer-events-none absolute right-0 z-10 flex h-[18px] items-center justify-start bg-[var(--accent-black)] px-1.5 text-[11px] font-bold leading-none text-white tabular-nums"
+          >
+            <span className="truncate">{formatVolume(latestVolume)}</span>
+          </div>
+        )}
+
+        {isLoading && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/70 backdrop-blur-[1px]">
+            <div className="inline-flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] font-medium text-[var(--text-primary)] shadow-sm">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
+              <span>Завантаження графіка...</span>
+            </div>
+          </div>
+        )}
+
+        {error && !isLoading && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/90 px-4">
+            <div className="flex max-w-md flex-col items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-4 text-center shadow-sm">
+              <AlertCircle className="h-6 w-6 text-[var(--text-muted)]" aria-hidden="true" />
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">{error}</p>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-2 text-[13px] font-semibold text-white transition-transform active:scale-[0.97] hover:bg-[var(--accent-dark-hover)] sm:min-h-0 sm:px-3.5 sm:py-1.5 sm:text-[12px]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Спробувати ще раз
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  },
+);
