@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
 import {
   BybitApiError,
   fetchKlines,
   fetchTicker,
   getTimeframeOption,
   subscribeToKline,
+  type BybitApiErrorKind,
 } from '../../services/bybit';
 import type {
   Candle,
@@ -20,7 +22,7 @@ import { DrawingToolbar } from '../drawings/DrawingToolbar';
 import { FibSettingsModal } from '../drawings/FibSettingsModal';
 import { ObjectFloatingToolbar } from '../drawings/ObjectFloatingToolbar';
 import { ObjectTreePanel } from '../drawings/ObjectTreePanel';
-import { OrdersPanel } from '../drawings/OrdersPanel';
+import { OrdersPanel, type OrdersPanelTab } from '../drawings/OrdersPanel';
 import { PositionSettingsModal } from '../drawings/PositionSettingsModal';
 import { useDrawingsStore } from '../drawings/store';
 import {
@@ -32,6 +34,7 @@ import {
   type PriceScaleModeId,
 } from '../drawings/types';
 import { inferBarIntervalSeconds } from '../drawings/utils/geometry';
+import { useOrderScanner } from '../scanner/useOrderScanner';
 import { CandlestickChart, type CandlestickChartHandle } from './CandlestickChart';
 import { ChartToolbar } from './ChartToolbar';
 import { LivePriceBadge } from './LivePriceBadge';
@@ -47,6 +50,14 @@ interface ChartsTabProps {
   onPrecisionChange: (precision: number) => void;
 }
 
+interface ChartErrorState {
+  kind: BybitApiErrorKind | 'unknown';
+  httpStatus?: number;
+  symbol?: string;
+  category?: MarketType;
+  apiMessage?: string;
+}
+
 export function ChartsTab({
   marketType,
   symbol,
@@ -57,6 +68,7 @@ export function ChartsTab({
   onPeriodStatsChange,
   onPrecisionChange,
 }: ChartsTabProps) {
+  const { t } = useTranslation();
   const timeframeOption = getTimeframeOption(timeframe);
   const marketKey = `${marketType}:${symbol}`;
 
@@ -69,7 +81,7 @@ export function ChartsTab({
   const [datasetVersion, setDatasetVersion] = useState(0);
   const [precision, setPrecision] = useState(2);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ChartErrorState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [livePrice, setLivePrice] = useState<number | null>(null);
@@ -78,6 +90,7 @@ export function ChartsTab({
   const [priceScaleMode, setPriceScaleMode] = useState<PriceScaleModeId>('normal');
   const [isAutoScale, setIsAutoScale] = useState(true);
   const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
+  const [ordersPanelTab, setOrdersPanelTab] = useState<OrdersPanelTab>('plan');
   const [isObjectTreeOpen, setIsObjectTreeOpen] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
@@ -89,8 +102,54 @@ export function ChartsTab({
 
   const store = useDrawingsStore(marketKey);
 
+  const scanner = useOrderScanner({
+    marketType,
+    symbol,
+    timeframe,
+    candles,
+    drawings: store.drawings,
+    selectedId: store.selectedId,
+    isDragging: isDraggingDrawing,
+  });
+
+  const error = errorState
+    ? errorState.kind === 'network'
+      ? t('error.network')
+      : errorState.kind === 'http'
+        ? t('error.http', { status: errorState.httpStatus ?? '' })
+        : errorState.kind === 'invalid_symbol'
+          ? t('error.invalidSymbol', {
+              symbol: errorState.symbol ?? symbol,
+              market:
+                errorState.category === 'spot'
+                  ? t('market.bybitSpot')
+                  : t('market.bybitFutures'),
+            })
+          : errorState.kind === 'api'
+            ? t('error.api', { message: errorState.apiMessage ?? '' })
+            : t('error.loadFailed')
+    : null;
+
   const interactionLocked =
     store.activeTool !== 'cursor' || pricePick !== null || isDraggingDrawing;
+
+  const handleOpenScannerForDrawing = useCallback(
+    (drawingId: string) => {
+      store.setSelectedId(drawingId);
+      setPricePick(null);
+      store.setActiveTool('cursor');
+      setIsObjectTreeOpen(false);
+      setIsOrderPanelOpen(true);
+      setOrdersPanelTab('analysis');
+      window.requestAnimationFrame(() => {
+        document.getElementById('order-scanner-panel')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
+    },
+    [store],
+  );
 
   const handleRetry = useCallback(() => {
     setRetryToken((prev) => prev + 1);
@@ -271,7 +330,7 @@ export function ChartsTab({
     }
 
     setIsLoading(true);
-    setError(null);
+    setErrorState(null);
     setNotice(null);
     setConnectionStatus('connecting');
 
@@ -349,13 +408,19 @@ export function ChartsTab({
           return;
         }
 
-        const message =
-          err instanceof BybitApiError
-            ? err.message
-            : 'Failed to load chart data. Please try again later.';
+        if (err instanceof BybitApiError) {
+          setErrorState({
+            kind: err.errorKind,
+            httpStatus: err.httpStatus,
+            symbol: err.symbol,
+            category: err.category,
+            apiMessage: err.apiMessage ?? err.message,
+          });
+        } else {
+          setErrorState({ kind: 'unknown' });
+        }
 
         setIsLoading(false);
-        setError(message);
         setCandles([]);
         setLivePrice(null);
         setChangePercent(null);
@@ -414,6 +479,8 @@ export function ChartsTab({
           fibTemplate={store.fibTemplate}
           defaultRisk={store.defaultRisk}
           pricePick={pricePick}
+          scannerReport={scanner.report}
+          onOpenScanner={handleOpenScannerForDrawing}
           onAddDrawing={store.addDrawing}
           onUpdateDrawing={store.updateDrawing}
           onCommitHistorySnapshot={store.commitHistorySnapshot}
@@ -462,6 +529,8 @@ export function ChartsTab({
       precision,
       store,
       pricePick,
+      scanner.report,
+      handleOpenScannerForDrawing,
       handleFinishTool,
       handleCancelMode,
       openSettingsModal,
@@ -501,6 +570,11 @@ export function ChartsTab({
           setPricePick(null);
           if (nextOpen) {
             setIsObjectTreeOpen(false);
+            if (store.selectedDrawing && isPositionOrOrder(store.selectedDrawing)) {
+              setOrdersPanelTab('analysis');
+            } else if (!scanner.targetDrawing) {
+              setOrdersPanelTab('plan');
+            }
           }
           if (!nextOpen || pricePick !== null || store.activeTool === 'quick_order') {
             store.setActiveTool('cursor');
@@ -574,14 +648,21 @@ export function ChartsTab({
             latestTime={latestTime}
             drawings={store.drawings}
             selectedId={store.selectedId}
+            activeTab={ordersPanelTab}
+            onActiveTabChange={setOrdersPanelTab}
             defaultRisk={store.defaultRisk}
             onDefaultRiskChange={store.setDefaultRisk}
             onAddOrder={(order) => {
               store.addDrawing(order);
               setPricePick(null);
               store.setActiveTool('cursor');
+              setOrdersPanelTab('analysis');
             }}
             onSelectDrawing={(id) => store.setSelectedId(id)}
+            onAnalyzeDrawing={(id) => {
+              store.setSelectedId(id);
+              setOrdersPanelTab('analysis');
+            }}
             onToggleVisibility={(id) =>
               store.updateDrawing(id, (obj) => ({ ...obj, visible: !obj.visible }))
             }
@@ -593,6 +674,11 @@ export function ChartsTab({
               if (req) store.setActiveTool('cursor');
               setPricePick(req);
             }}
+            scannerReport={scanner.report}
+            scannerTarget={scanner.targetDrawing}
+            isScannerSyncing={scanner.isFetchingContext}
+            scannerSettings={scanner.settings}
+            onToggleDetector={scanner.toggleDetector}
             onClose={() => {
               setPricePick(null);
               if (store.activeTool === 'quick_order') {
@@ -672,18 +758,24 @@ export function ChartsTab({
             data-drawing-keep-active="true"
             role="dialog"
             aria-modal="true"
-            aria-label={settingsTarget.type === 'text' ? 'Edit text note' : 'Edit zone label'}
+            aria-label={
+              settingsTarget.type === 'text' ? t('shape.editTextAria') : t('shape.editZoneAria')
+            }
             onPointerDown={(e) => e.stopPropagation()}
             className="relative z-10 w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xl"
           >
             <h2 className="mb-2 text-[14px] font-semibold text-[var(--text-primary)]">
-              {settingsTarget.type === 'text' ? 'Edit Text Note' : 'Rectangle Zone Label'}
+              {settingsTarget.type === 'text' ? t('shape.editTextTitle') : t('shape.editZoneTitle')}
             </h2>
             <input
               type="text"
               autoFocus
               value={settingsTarget.type === 'text' ? settingsTarget.text : settingsTarget.label}
-              placeholder={settingsTarget.type === 'text' ? 'Enter note...' : 'Optional zone label (e.g. OB)...'}
+              placeholder={
+                settingsTarget.type === 'text'
+                  ? t('shape.textPlaceholder')
+                  : t('shape.zonePlaceholder')
+              }
               onChange={(e) => {
                 const value = e.target.value;
                 store.updateDrawing(
@@ -708,7 +800,7 @@ export function ChartsTab({
             {settingsTarget.type === 'rectangle' && (
               <div className="mt-3 space-y-1">
                 <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-                  <span>Fill Opacity</span>
+                  <span>{t('shape.fillOpacity')}</span>
                   <span className="font-semibold tabular-nums">
                     {Math.round((settingsTarget.style.fillOpacity ?? 0.14) * 100)}%
                   </span>
@@ -735,13 +827,13 @@ export function ChartsTab({
               <button
                 id="btn-shape-save-exit"
                 type="button"
-                title="Save & Exit"
-                aria-label="Save & Exit"
+                title={t('common.saveAndExit')}
+                aria-label={t('common.saveAndExit')}
                 onClick={handleSaveAndExitSettings}
                 className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-                <span>Save &amp; Exit</span>
+                <span>{t('common.saveAndExit')}</span>
               </button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Search, X } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
 import { QUICK_SYMBOLS } from '../../services/bybit';
 import type { AppTabId, MarketType } from '../../types/market';
 import { TabsBar } from './TabsBar';
@@ -21,6 +22,7 @@ export function Header({
   symbol,
   onSymbolChange,
 }: HeaderProps) {
+  const { lang, setLang, t } = useTranslation();
   const [tickerInput, setTickerInput] = useState('');
   const [mobileTickerInput, setMobileTickerInput] = useState('');
   const [isTickerSheetOpen, setIsTickerSheetOpen] = useState(false);
@@ -74,8 +76,9 @@ export function Header({
   return (
     <>
       <header className="shrink-0 bg-[var(--bg-chrome)] pt-[max(6px,env(safe-area-inset-top))] pr-[max(12px,env(safe-area-inset-right))] pb-1 pl-[max(12px,env(safe-area-inset-left))] sm:pt-[max(8px,env(safe-area-inset-top))] sm:pb-1.5">
-        <div className="flex flex-col gap-1 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">
-          <div className="flex items-center justify-between gap-2.5 lg:justify-start">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 lg:justify-start lg:gap-x-2.5 lg:gap-y-2">
+          {/* Logo + Tabs */}
+          <div className="order-1 flex min-w-0 items-center gap-2 sm:gap-2.5">
             <div className="flex items-center gap-2">
               <span
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] bg-[var(--accent-dark)]"
@@ -124,8 +127,44 @@ export function Header({
             <TabsBar activeTab={activeTab} onTabChange={onTabChange} />
           </div>
 
+          {/* Language Switcher EN | UA */}
+          <div
+            role="group"
+            data-drawing-keep-active="true"
+            aria-label={t('header.languageAria')}
+            className="order-2 inline-flex shrink-0 items-center rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 lg:order-3 lg:ml-auto"
+          >
+            <button
+              id="lang-en"
+              type="button"
+              aria-pressed={lang === 'en'}
+              onClick={() => setLang('en')}
+              className={`min-h-[28px] rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-semibold leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2 sm:py-1 ${
+                lang === 'en'
+                  ? 'bg-[var(--accent-dark)] text-white'
+                  : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              EN
+            </button>
+            <button
+              id="lang-uk"
+              type="button"
+              aria-pressed={lang === 'uk'}
+              onClick={() => setLang('uk')}
+              className={`min-h-[28px] rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-semibold leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2 sm:py-1 ${
+                lang === 'uk'
+                  ? 'bg-[var(--accent-dark)] text-white'
+                  : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              UA
+            </button>
+          </div>
+
+          {/* Market Type & Ticker Controls */}
           {activeTab === 'charts' && (
-            <div className="no-scrollbar -mx-3 flex items-center gap-1 overflow-x-auto px-3 pb-0.5 sm:gap-1.5 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-x-2 lg:gap-y-1.5">
+            <div className="no-scrollbar order-3 -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto px-3 pb-0.5 sm:gap-1.5 lg:order-2 lg:mx-0 lg:w-auto lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-x-2 lg:gap-y-1.5">
               <span
                 className="hidden h-4 w-px bg-[var(--border-subtle)] lg:inline-block"
                 aria-hidden="true"
@@ -133,7 +172,7 @@ export function Header({
 
               <div
                 role="group"
-                aria-label="Market type"
+                aria-label={t('header.marketTypeAria')}
                 className="inline-flex shrink-0 items-center rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
               >
                 <button
@@ -147,7 +186,7 @@ export function Header({
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Futures
+                  {t('market.futures')}
                 </button>
                 <button
                   id="market-spot"
@@ -160,7 +199,7 @@ export function Header({
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Spot
+                  {t('market.spot')}
                 </button>
               </div>
 
@@ -173,12 +212,12 @@ export function Header({
                 className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] font-medium leading-none whitespace-nowrap text-[var(--text-primary)] transition-transform active:scale-[0.97] sm:hidden"
               >
                 <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                <span>Ticker</span>
+                <span>{t('header.ticker')}</span>
               </button>
 
               <div
                 role="group"
-                aria-label="Quick trading pairs"
+                aria-label={t('header.quickPairsAria')}
                 className="flex shrink-0 items-center gap-1 sm:gap-0.5 lg:flex-wrap"
               >
                 {QUICK_SYMBOLS.map((pair) => {
@@ -208,8 +247,8 @@ export function Header({
                   type="text"
                   value={tickerInput}
                   onChange={(e) => setTickerInput(e.target.value.toUpperCase())}
-                  placeholder="TICKER..."
-                  aria-label="Custom ticker"
+                  placeholder={t('header.customTickerPlaceholder')}
+                  aria-label={t('header.customTickerAria')}
                   autoComplete="off"
                   autoCapitalize="characters"
                   autoCorrect="off"
@@ -241,19 +280,19 @@ export function Header({
             id="ticker-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="Search ticker"
+            aria-label={t('header.searchTickerAria')}
             className="fixed inset-x-0 bottom-0 flex flex-col gap-3 rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-2 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.16)]"
           >
             <div className="mx-auto h-1 w-9 rounded-full bg-[var(--border-axis)]" aria-hidden="true" />
 
             <div className="flex items-center justify-between">
               <span className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Select Ticker
+                {t('header.selectTicker')}
               </span>
               <button
                 type="button"
                 onClick={() => setIsTickerSheetOpen(false)}
-                aria-label="Close ticker search"
+                aria-label={t('header.closeTickerSearch')}
                 className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[var(--text-muted)] active:bg-black/5"
               >
                 <X className="h-5 w-5" />
@@ -268,8 +307,8 @@ export function Header({
                 inputMode="text"
                 value={mobileTickerInput}
                 onChange={(e) => setMobileTickerInput(e.target.value.toUpperCase())}
-                placeholder="e.g. BNBUSDT"
-                aria-label="Custom ticker"
+                placeholder={t('header.mobileTickerPlaceholder')}
+                aria-label={t('header.customTickerAria')}
                 autoComplete="off"
                 autoCapitalize="characters"
                 autoCorrect="off"

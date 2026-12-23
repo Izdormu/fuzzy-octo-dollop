@@ -41,15 +41,38 @@ export function getMarketLabel(marketType: MarketType): string {
   return marketType === 'linear' ? 'Futures' : 'Spot';
 }
 
+export type BybitApiErrorKind = 'network' | 'http' | 'invalid_symbol' | 'api';
+
 export class BybitApiError extends Error {
   readonly code?: number;
   readonly isInvalidSymbol: boolean;
+  readonly errorKind: BybitApiErrorKind;
+  readonly httpStatus?: number;
+  readonly symbol?: string;
+  readonly category?: MarketType;
+  readonly apiMessage?: string;
 
-  constructor(message: string, options?: { code?: number; isInvalidSymbol?: boolean }) {
+  constructor(
+    message: string,
+    options?: {
+      code?: number;
+      isInvalidSymbol?: boolean;
+      errorKind?: BybitApiErrorKind;
+      httpStatus?: number;
+      symbol?: string;
+      category?: MarketType;
+      apiMessage?: string;
+    },
+  ) {
     super(message);
     this.name = 'BybitApiError';
     this.code = options?.code;
     this.isInvalidSymbol = options?.isInvalidSymbol ?? false;
+    this.errorKind = options?.errorKind ?? (this.isInvalidSymbol ? 'invalid_symbol' : 'api');
+    this.httpStatus = options?.httpStatus;
+    this.symbol = options?.symbol;
+    this.category = options?.category;
+    this.apiMessage = options?.apiMessage;
   }
 }
 
@@ -70,11 +93,23 @@ interface BybitTickerItem {
   lastPrice: string;
   prevPrice24h: string;
   price24hPcnt: string;
+  fundingRate?: string;
 }
 
 interface BybitTickerResult {
   category: string;
   list: BybitTickerItem[];
+}
+
+interface BybitOpenInterestItem {
+  openInterest: string;
+  timestamp: string;
+}
+
+interface BybitOpenInterestResult {
+  category: string;
+  symbol: string;
+  list: BybitOpenInterestItem[];
 }
 
 interface BybitWsKlineEntry {
@@ -123,11 +158,16 @@ export async function fetchKlines({
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
     }
-    throw new BybitApiError('Failed to connect to Bybit API. Please check your network.');
+    throw new BybitApiError('Failed to connect to Bybit API. Please check your network.', {
+      errorKind: 'network',
+    });
   }
 
   if (!response.ok) {
-    throw new BybitApiError(`Bybit server error (HTTP ${response.status}).`);
+    throw new BybitApiError(`Bybit server error (HTTP ${response.status}).`, {
+      errorKind: 'http',
+      httpStatus: response.status,
+    });
   }
 
   const payload = (await response.json()) as BybitResponse<BybitKlineResult>;
@@ -139,7 +179,14 @@ export async function fetchKlines({
       invalid
         ? `Ticker "${normalizedSymbol}" was not found on Bybit ${getMarketLabel(category)}.`
         : `Bybit API error: ${payload.retMsg}`,
-      { code: payload.retCode, isInvalidSymbol: invalid },
+      {
+        code: payload.retCode,
+        isInvalidSymbol: invalid,
+        errorKind: invalid ? 'invalid_symbol' : 'api',
+        symbol: normalizedSymbol,
+        category,
+        apiMessage: payload.retMsg,
+      },
     );
   }
 
@@ -147,7 +194,12 @@ export async function fetchKlines({
   if (rows.length === 0) {
     throw new BybitApiError(
       `Ticker "${normalizedSymbol}" was not found on Bybit ${getMarketLabel(category)}.`,
-      { isInvalidSymbol: true },
+      {
+        isInvalidSymbol: true,
+        errorKind: 'invalid_symbol',
+        symbol: normalizedSymbol,
+        category,
+      },
     );
   }
 
@@ -233,6 +285,188 @@ export async function fetchTicker({
       prevPrice24h,
       price24hPcnt: Number.isFinite(price24hPcnt) ? price24hPcnt : 0,
     };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    return null;
+  }
+}
+
+const SCANNER_CACHE_TTL_MS = 60_000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const htfKlineCache = new Map<string, CacheEntry<Candle[]>>();
+const futuresMetricsCache = new Map<string, CacheEntry<FuturesPositioningMetrics>>();
+
+const HTF_MAP: Record<TimeframeId, TimeframeId> = {
+  '1m': '15m',
+  '5m': '1h',
+  '15m': '4h',
+  '1h': '4h',
+  '4h': '1d',
+  '1d': '1d',
+};
+
+export function getHigherTimeframe(tf: TimeframeId): TimeframeId {
+  return HTF_MAP[tf];
+}
+
+export interface FetchHtfKlinesParams {
+  category: MarketType;
+  symbol: string;
+  timeframe: TimeframeId;
+  signal?: AbortSignal;
+}
+
+export interface FetchHtfKlinesResponse {
+  htf: TimeframeId;
+  candles: Candle[];
+}
+
+export async function fetchHtfKlines({
+  category,
+  symbol,
+  timeframe,
+  signal,
+}: FetchHtfKlinesParams): Promise<FetchHtfKlinesResponse> {
+  const htf = getHigherTimeframe(timeframe);
+  const normalizedSymbol = symbol.trim().toUpperCase();
+  const cacheKey = `${category}:${normalizedSymbol}:${htf}`;
+  const now = Date.now();
+  const cached = htfKlineCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return { htf, candles: cached.value };
+  }
+
+  try {
+    const res = await fetchKlines({
+      category,
+      symbol: normalizedSymbol,
+      interval: getTimeframeOption(htf).bybitInterval,
+      limit: 250,
+      signal,
+    });
+    htfKlineCache.set(cacheKey, {
+      value: res.candles,
+      expiresAt: Date.now() + SCANNER_CACHE_TTL_MS,
+    });
+    return { htf, candles: res.candles };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    return { htf, candles: [] };
+  }
+}
+
+export interface OpenInterestPoint {
+  timestamp: number;
+  openInterest: number;
+}
+
+export interface FuturesPositioningMetrics {
+  /** Funding rate expressed as percentage (e.g. 0.01 means 0.01%). */
+  fundingRatePct: number | null;
+  latestOpenInterest: number | null;
+  /** 12-hour OI change (%) from oldest to newest point. */
+  oiChangePct: number | null;
+  /** 4-hour OI change (%) over the most recent 5 hourly samples. */
+  oiShortChangePct: number | null;
+  points: OpenInterestPoint[];
+}
+
+export async function fetchFuturesPositioning({
+  symbol,
+  signal,
+}: {
+  symbol: string;
+  signal?: AbortSignal;
+}): Promise<FuturesPositioningMetrics | null> {
+  const normalizedSymbol = symbol.trim().toUpperCase();
+  const cacheKey = `linear:${normalizedSymbol}`;
+  const now = Date.now();
+  const cached = futuresMetricsCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return cached.value;
+  }
+
+  const tickerUrl = `${REST_BASE_URL}/tickers?category=linear&symbol=${encodeURIComponent(
+    normalizedSymbol,
+  )}`;
+  const oiUrl = `${REST_BASE_URL}/open-interest?category=linear&symbol=${encodeURIComponent(
+    normalizedSymbol,
+  )}&intervalTime=1h&limit=12`;
+
+  try {
+    const [tickerResp, oiResp] = await Promise.all([
+      fetch(tickerUrl, { signal }),
+      fetch(oiUrl, { signal }),
+    ]);
+
+    let fundingRatePct: number | null = null;
+    if (tickerResp.ok) {
+      const payload = (await tickerResp.json()) as BybitResponse<BybitTickerResult>;
+      const rawFunding = payload.retCode === 0 ? payload.result?.list?.[0]?.fundingRate : undefined;
+      if (rawFunding !== undefined && rawFunding !== '') {
+        const parsed = Number(rawFunding);
+        if (Number.isFinite(parsed)) {
+          fundingRatePct = parsed * 100;
+        }
+      }
+    }
+
+    let points: OpenInterestPoint[] = [];
+    if (oiResp.ok) {
+      const payload = (await oiResp.json()) as BybitResponse<BybitOpenInterestResult>;
+      if (payload.retCode === 0 && Array.isArray(payload.result?.list)) {
+        // Bybit returns newest points first; sort ascending by timestamp.
+        points = payload.result.list
+          .map((item) => ({
+            timestamp: Number(item.timestamp),
+            openInterest: Number(item.openInterest),
+          }))
+          .filter((p) => Number.isFinite(p.timestamp) && Number.isFinite(p.openInterest))
+          .sort((a, b) => a.timestamp - b.timestamp);
+      }
+    }
+
+    if (fundingRatePct === null && points.length === 0) {
+      return null;
+    }
+
+    const latestOpenInterest = points.length > 0 ? points[points.length - 1].openInterest : null;
+    let oiChangePct: number | null = null;
+    if (points.length >= 2 && points[0].openInterest > 0 && latestOpenInterest !== null) {
+      oiChangePct = ((latestOpenInterest - points[0].openInterest) / points[0].openInterest) * 100;
+    }
+
+    let oiShortChangePct: number | null = null;
+    if (points.length >= 2 && latestOpenInterest !== null) {
+      const refIdx = Math.max(0, points.length - 5);
+      const refOi = points[refIdx].openInterest;
+      if (refOi > 0) {
+        oiShortChangePct = ((latestOpenInterest - refOi) / refOi) * 100;
+      }
+    }
+
+    const metrics: FuturesPositioningMetrics = {
+      fundingRatePct,
+      latestOpenInterest,
+      oiChangePct,
+      oiShortChangePct,
+      points,
+    };
+
+    futuresMetricsCache.set(cacheKey, {
+      value: metrics,
+      expiresAt: Date.now() + SCANNER_CACHE_TTL_MS,
+    });
+    return metrics;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;

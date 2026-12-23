@@ -6,8 +6,11 @@ import {
 } from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import { X } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import type { Candle } from '../../types/market';
 import { formatPrice } from '../../utils/formatters';
+import type { OrderScannerReport } from '../scanner/types';
 import {
   FIB_GRAY_PALETTE,
   cloneFibSettings,
@@ -70,6 +73,8 @@ interface ChartOverlayProps {
   fibTemplate: FibSettings;
   defaultRisk: RiskConfig;
   pricePick: PricePickRequest | null;
+  scannerReport?: OrderScannerReport | null;
+  onOpenScanner?: (drawingId: string) => void;
   onAddDrawing: (drawing: DrawingObject) => void;
   onUpdateDrawing: (
     id: string,
@@ -136,21 +141,27 @@ const DRAG_THRESHOLD_PX = 8;
 const HIT_LINE_WIDTH = 22;
 const HANDLE_HIT_RADIUS = 20;
 
-const TOOL_STATUS_LABELS: Record<Exclude<DrawingToolId, 'cursor'>, string> = {
-  trendline: 'Trend Line',
-  ray: 'Ray',
-  horizontal_line: 'Horizontal Line',
-  horizontal_ray: 'Horizontal Ray',
-  vertical_line: 'Vertical Line',
-  parallel_channel: 'Parallel Channel',
-  fibonacci: 'Fibonacci Retracement',
-  rectangle: 'Rectangle / Zone',
-  text: 'Text / Note',
-  measure: 'Measure Tool',
-  long_position: 'Long Position',
-  short_position: 'Short Position',
-  quick_order: 'Quick Order',
+const TOOL_STATUS_KEYS: Record<Exclude<DrawingToolId, 'cursor'>, TranslationKey> = {
+  trendline: 'tool.trendline',
+  ray: 'tool.ray',
+  horizontal_line: 'tool.horizontal_line',
+  horizontal_ray: 'tool.horizontal_ray',
+  vertical_line: 'tool.vertical_line',
+  parallel_channel: 'tool.parallel_channel',
+  fibonacci: 'tool.fibonacci',
+  rectangle: 'tool.rectangle',
+  text: 'tool.text',
+  measure: 'tool.measure',
+  long_position: 'tool.long_position',
+  short_position: 'tool.short_position',
+  quick_order: 'tool.quick_order',
 };
+
+function getScannerBadgeColor(verdict: OrderScannerReport['verdict']): string {
+  if (verdict === 'strong') return '#2E7D5B';
+  if (verdict === 'high_risk') return '#A63A3A';
+  return '#9A6B20';
+}
 
 function isTwoPointTool(tool: DrawingToolId): boolean {
   return (
@@ -175,6 +186,8 @@ export function ChartOverlay({
   fibTemplate,
   defaultRisk,
   pricePick,
+  scannerReport = null,
+  onOpenScanner,
   onAddDrawing,
   onUpdateDrawing,
   onCommitHistorySnapshot,
@@ -185,6 +198,7 @@ export function ChartOverlay({
   onOpenSettings,
   onDragStateChange,
 }: ChartOverlayProps) {
+  const { t } = useTranslation();
   const {
     chart,
     series,
@@ -1714,23 +1728,48 @@ export function ChartOverlay({
 
       const tpLabel = `TP: ${m.tpDistancePct !== null ? `${m.tpDistancePct >= 0 ? '+' : ''}${m.tpDistancePct.toFixed(2)}%` : '—'}${m.netProfitUsd !== null ? ` (${formatUsd(m.netProfitUsd, true)})` : ''}`;
       const slLabel = `SL: ${m.slDistancePct !== null ? `${m.slDistancePct >= 0 ? '+' : ''}${m.slDistancePct.toFixed(2)}%` : '—'}${m.netLossUsd !== null ? ` (${formatUsd(-m.netLossUsd, true)})` : ''}`;
-      const entryLabel = `Entry: ${formatPrice(d.entryPrice, precision)} | R:R ${m.riskReward !== null ? m.riskReward.toFixed(2) : '—'} | Size: ${m.positionQty !== null ? `${formatQty(m.positionQty)} ${baseAsset}` : '—'}`;
-      const pillW = Math.max(196, Math.ceil(entryLabel.length * 5.75 + 18));
+      const sizeText = m.positionQty !== null ? `${formatQty(m.positionQty)} ${baseAsset}` : '—';
+      const entryLabel = t('overlay.entryPill', {
+        entry: formatPrice(d.entryPrice, precision),
+        rr: m.riskReward !== null ? m.riskReward.toFixed(2) : '—',
+        size: sizeText,
+      });
+      const pillW = Math.max(196, Math.ceil(entryLabel.length * 5.8 + 18));
       const pillH = 18;
 
-      // Always keep the Entry/R:R/Size pill ABOVE the box — never on the Entry divider line.
-      let pillLeft = Math.max(6, Math.min(plotWidth - pillW - 6, leftX + width / 2 - pillW / 2));
+      const showScorePill = scannerReport !== null && scannerReport.orderId === d.id;
+      const scoreLabel = showScorePill ? t('overlay.scorePill', { score: scannerReport.score }) : '';
+      const scorePillW = showScorePill ? Math.max(76, Math.ceil(scoreLabel.length * 6.0 + 16)) : 0;
+      const scoreGap = showScorePill ? 5 : 0;
+      const totalHeaderW = pillW + scoreGap + scorePillW;
+
+      // Always keep the Entry/R:R/Size pill and Score pill ABOVE the box — never on the Entry divider line.
+      let pillLeft = Math.max(6, Math.min(plotWidth - totalHeaderW - 6, leftX + width / 2 - totalHeaderW / 2));
       let pillTop = boxTop - pillH - 7;
-      if (pillTop < 4) {
+      let stackScoreAbove = false;
+      if (totalHeaderW > plotWidth - 16) {
+        pillLeft = Math.max(6, Math.min(plotWidth - pillW - 6, leftX + width / 2 - pillW / 2));
+        stackScoreAbove = true;
+      }
+      if (pillTop < (stackScoreAbove && showScorePill ? 24 : 4)) {
         pillTop = 4;
-        if (leftX - pillW - 8 >= 6) {
-          pillLeft = leftX - pillW - 8;
-        } else if (leftX + width + 8 + pillW <= plotWidth - 6) {
+        if (leftX - totalHeaderW - 8 >= 6) {
+          pillLeft = leftX - totalHeaderW - 8;
+          stackScoreAbove = false;
+        } else if (leftX + width + 8 + totalHeaderW <= plotWidth - 6) {
           pillLeft = leftX + width + 8;
+          stackScoreAbove = false;
         } else {
           pillLeft = 6;
         }
       }
+
+      const scorePillLeft = stackScoreAbove ? pillLeft : pillLeft + pillW + scoreGap;
+      const scorePillTop = stackScoreAbove
+        ? pillTop >= 24
+          ? pillTop - pillH - 3
+          : pillTop + pillH + 3
+        : pillTop;
 
       const startPosMove = (e: ReactPointerEvent) => {
         const sp = getStartPointFromEvent(e, { time: d.startTime, price: d.entryPrice });
@@ -1847,16 +1886,52 @@ export function ChartOverlay({
             </text>
           </g>
 
+          {/* Clickable Confluence Score pill alongside header pill (never on Entry divider line) */}
+          {showScorePill && scannerReport && (
+            <g
+              id="chart-scanner-score-pill"
+              transform={`translate(${scorePillLeft}, ${scorePillTop})`}
+              data-drawing-interactive="true"
+              style={{ pointerEvents: 'auto', cursor: 'pointer', touchAction: 'none' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenScanner?.(d.id);
+              }}
+            >
+              <title>{t('overlay.openScannerTitle')}</title>
+              <rect
+                x={0}
+                y={0}
+                width={scorePillW}
+                height={pillH}
+                rx={4}
+                fill={getScannerBadgeColor(scannerReport.verdict)}
+              />
+              <text
+                x={scorePillW / 2}
+                y={12}
+                fill="#ffffff"
+                fontSize={9.5}
+                fontWeight={700}
+                textAnchor="middle"
+                style={{ fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' }}
+              >
+                {scoreLabel}
+              </text>
+            </g>
+          )}
+
           {(m.slInvalid || m.tpInvalid) && (
             <text
               x={pillLeft}
-              y={Math.max(12, pillTop - 4)}
+              y={Math.max(12, Math.min(pillTop, scorePillTop) - 4)}
               fill="#b84a4a"
               fontSize={10}
               fontWeight={700}
               style={{ pointerEvents: 'none' }}
             >
-              ⚠ Inverted SL/TP
+              ⚠ {t('overlay.invertedWarning')}
             </text>
           )}
 
@@ -1915,9 +1990,11 @@ export function ChartOverlay({
       const visRange = getVisiblePriceRange(coordApi);
       const defaultStep = visRange ? visRange.span * 0.08 : d.entryPrice * 0.015;
 
-      const badgeText = `${d.side.toUpperCase()} ${d.orderType.toUpperCase()} · R:R ${
+      const orderTypeLabel = t(`orderType.${d.orderType}`).toUpperCase();
+      const badgeText = `${d.side.toUpperCase()} ${orderTypeLabel} · R:R ${
         m.riskReward !== null ? m.riskReward.toFixed(2) : '—'
       }${m.positionQty !== null ? ` · ${formatQty(m.positionQty)} ${baseAsset}` : ''}`;
+      const showOrderScore = scannerReport !== null && scannerReport.orderId === d.id;
 
       const slBadgeText = `SL ${m.slDistancePct !== null ? `${m.slDistancePct.toFixed(2)}%` : ''} ${m.netLossUsd !== null ? formatUsd(-m.netLossUsd, true) : ''}${m.slInvalid ? ' ⚠' : ''}`;
       const tpBadgeText = `TP ${m.tpDistancePct !== null ? `+${m.tpDistancePct.toFixed(2)}%` : ''} ${m.netProfitUsd !== null ? formatUsd(m.netProfitUsd, true) : ''}${m.tpInvalid ? ' ⚠' : ''}`;
@@ -2027,6 +2104,23 @@ export function ChartOverlay({
               >
                 {badgeText}
               </span>
+              {showOrderScore && scannerReport && (
+                <button
+                  id="chart-order-score-pill"
+                  type="button"
+                  title={t('overlay.openScannerTitle')}
+                  data-drawing-interactive="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenScanner?.(d.id);
+                  }}
+                  style={{ backgroundColor: getScannerBadgeColor(scannerReport.verdict) }}
+                  className="ml-1 rounded px-1.5 py-0.5 text-[9px] font-bold text-white hover:brightness-110 whitespace-nowrap"
+                >
+                  {t('overlay.scorePill', { score: scannerReport.score })}
+                </button>
+              )}
               {d.tpPrice === null && (
                 <button
                   type="button"
@@ -2075,7 +2169,7 @@ export function ChartOverlay({
               )}
               <button
                 type="button"
-                aria-label="Delete order"
+                aria-label={t('overlay.deleteOrderAria')}
                 data-drawing-interactive="true"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -2173,20 +2267,23 @@ export function ChartOverlay({
   // Status banner text while drawing or picking an order price.
   let bannerText: string | null = null;
   if (pricePick) {
-    bannerText = `Tap or click chart to pick ${pricePick.field.toUpperCase()} price`;
+    bannerText = t('overlay.pickPriceBanner', { field: pricePick.field.toUpperCase() });
   } else if (activeTool !== 'cursor') {
-    const name = TOOL_STATUS_LABELS[activeTool];
+    const name = t(TOOL_STATUS_KEYS[activeTool]);
     if (isTwoPointTool(activeTool)) {
-      bannerText = draftPoints.length === 0 ? `${name}: drag or tap 1st point` : `${name}: tap 2nd point`;
+      bannerText =
+        draftPoints.length === 0
+          ? t('overlay.twoPointFirst', { name })
+          : t('overlay.twoPointSecond', { name });
     } else if (activeTool === 'parallel_channel') {
       bannerText =
         draftPoints.length === 0
-          ? 'Parallel Channel: drag or tap baseline start'
+          ? t('overlay.channelFirst')
           : draftPoints.length === 1
-            ? 'Parallel Channel: tap baseline end'
-            : 'Parallel Channel: tap offset width';
+            ? t('overlay.channelSecond')
+            : t('overlay.channelThird');
     } else {
-      bannerText = `Tap or click chart to place ${name}`;
+      bannerText = t('overlay.placeOnePoint', { name });
     }
   }
 
@@ -2233,7 +2330,11 @@ export function ChartOverlay({
             type="text"
             data-drawing-keep-active="true"
             value={textEditor.value}
-            placeholder={textEditor.target === 'text' ? 'Enter note...' : 'Zone label...'}
+            placeholder={
+              textEditor.target === 'text'
+                ? t('shape.textPlaceholder')
+                : t('overlay.zonePlaceholder')
+            }
             onChange={(e) => setTextEditor({ ...textEditor, value: e.target.value })}
             onBlur={commitTextEditor}
             onPointerDown={(e) => e.stopPropagation()}
@@ -2281,7 +2382,7 @@ export function ChartOverlay({
             }}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/25"
           >
-            <span>Cancel</span>
+            <span>{t('common.cancel')}</span>
             <X className="h-3 w-3" />
           </button>
         </div>

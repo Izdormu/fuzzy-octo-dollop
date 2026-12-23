@@ -1,4 +1,6 @@
 import { Check, Copy, Lock, Settings, Trash2, Unlock } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import {
   DEFAULT_DRAWING_COLORS,
   isPositionOrOrder,
@@ -16,10 +18,10 @@ interface ObjectFloatingToolbarProps {
 }
 
 const LINE_WIDTHS = [1, 2, 3] as const;
-const LINE_STYLES: Array<{ id: LineStyleType; label: string }> = [
-  { id: 'solid', label: 'Solid' },
-  { id: 'dashed', label: 'Dashed' },
-  { id: 'dotted', label: 'Dotted' },
+const LINE_STYLES: Array<{ id: LineStyleType; labelKey: TranslationKey }> = [
+  { id: 'solid', labelKey: 'lineStyle.solid' },
+  { id: 'dashed', labelKey: 'lineStyle.dashed' },
+  { id: 'dotted', labelKey: 'lineStyle.dotted' },
 ];
 
 export function ObjectFloatingToolbar({
@@ -30,6 +32,7 @@ export function ObjectFloatingToolbar({
   onDelete,
   onSaveAndExit,
 }: ObjectFloatingToolbarProps) {
+  const { t } = useTranslation();
   const supportsMonochrome = drawing.type === 'fibonacci' || isPositionOrOrder(drawing);
   const supportsExtend =
     drawing.type === 'trendline' || drawing.type === 'ray' || drawing.type === 'fibonacci';
@@ -68,7 +71,7 @@ export function ObjectFloatingToolbar({
       id="object-floating-toolbar"
       role="toolbar"
       data-drawing-keep-active="true"
-      aria-label="Selected drawing options"
+      aria-label={t('floating.ariaLabel')}
       onPointerDown={(e) => e.stopPropagation()}
       className="no-scrollbar pointer-events-auto absolute bottom-2 left-1/2 z-30 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-1 shadow-md backdrop-blur-sm"
     >
@@ -81,8 +84,8 @@ export function ObjectFloatingToolbar({
               <button
                 key={swatch}
                 type="button"
-                title={`Color ${swatch}`}
-                aria-label={`Color ${swatch}`}
+                title={t('floating.color', { color: swatch })}
+                aria-label={t('floating.color', { color: swatch })}
                 onClick={() =>
                   onUpdate((obj) => ({
                     ...obj,
@@ -100,8 +103,8 @@ export function ObjectFloatingToolbar({
           })}
           <input
             type="color"
-            title="Custom color"
-            aria-label="Custom color"
+            title={t('floating.customColor')}
+            aria-label={t('floating.customColor')}
             value={drawing.style.color}
             onChange={(e) =>
               onUpdate((obj) => ({
@@ -126,7 +129,7 @@ export function ObjectFloatingToolbar({
               <button
                 key={w}
                 type="button"
-                title={`Width ${w}px`}
+                title={t('floating.widthPx', { w })}
                 onClick={() =>
                   onUpdate((obj) =>
                     obj.type === 'fibonacci'
@@ -159,11 +162,12 @@ export function ObjectFloatingToolbar({
               drawing.type === 'fibonacci'
                 ? drawing.fib.lineStyle === st.id
                 : drawing.style.lineStyle === st.id;
+            const styleLabel = t(st.labelKey);
             return (
               <button
                 key={st.id}
                 type="button"
-                title={`Line style: ${st.label}`}
+                title={t('floating.lineStyle', { style: styleLabel })}
                 onClick={() =>
                   onUpdate((obj) =>
                     obj.type === 'fibonacci'
@@ -181,7 +185,7 @@ export function ObjectFloatingToolbar({
                     : 'text-[var(--text-secondary)] hover:bg-black/5'
                 }`}
               >
-                {st.label}
+                {styleLabel}
               </button>
             );
           })}
@@ -194,7 +198,7 @@ export function ObjectFloatingToolbar({
           <button
             id="btn-extend-left"
             type="button"
-            title="Extend Left"
+            title={t('floating.extendLeft')}
             aria-pressed={isExtLeft}
             onClick={() =>
               onUpdate((obj) => {
@@ -213,12 +217,12 @@ export function ObjectFloatingToolbar({
                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
             }`}
           >
-            Ext L
+            {t('floating.extL')}
           </button>
           <button
             id="btn-extend-right"
             type="button"
-            title="Extend Right"
+            title={t('floating.extendRight')}
             aria-pressed={isExtRight}
             onClick={() =>
               onUpdate((obj) => {
@@ -240,13 +244,13 @@ export function ObjectFloatingToolbar({
                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
             }`}
           >
-            Ext R
+            {t('floating.extR')}
           </button>
           {isFib && (
             <button
               id="btn-fib-reverse"
               type="button"
-              title="Reverse Fibonacci levels (swap 0 and 1)"
+              title={t('floating.reverseFibTitle')}
               aria-pressed={isFibReversed}
               onClick={() =>
                 onUpdate((obj) =>
@@ -261,7 +265,7 @@ export function ObjectFloatingToolbar({
                   : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
               }`}
             >
-              Rev
+              {t('floating.rev')}
             </button>
           )}
         </div>
@@ -272,7 +276,7 @@ export function ObjectFloatingToolbar({
         <button
           id="btn-toggle-object-mono"
           type="button"
-          title="Toggle monochrome display"
+          title={t('floating.toggleMono')}
           onClick={() =>
             onUpdate((obj) => {
               if (obj.type === 'fibonacci') {
@@ -290,7 +294,7 @@ export function ObjectFloatingToolbar({
               : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
           }`}
         >
-          Mono
+          {t('floating.mono')}
         </button>
       )}
 
@@ -299,21 +303,21 @@ export function ObjectFloatingToolbar({
         <button
           id="btn-object-settings"
           type="button"
-          title="Settings"
-          aria-label="Settings"
+          title={t('common.settings')}
+          aria-label={t('common.settings')}
           onClick={onOpenSettings}
           className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-black/5"
         >
           <Settings className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Settings</span>
+          <span className="hidden sm:inline">{t('common.settings')}</span>
         </button>
       )}
 
       <button
         id="btn-object-clone"
         type="button"
-        title="Clone"
-        aria-label="Clone"
+        title={t('common.clone')}
+        aria-label={t('common.clone')}
         onClick={onDuplicate}
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
       >
@@ -323,8 +327,8 @@ export function ObjectFloatingToolbar({
       <button
         id="btn-object-lock"
         type="button"
-        title={drawing.locked ? 'Unlock' : 'Lock'}
-        aria-label={drawing.locked ? 'Unlock' : 'Lock'}
+        title={drawing.locked ? t('common.unlock') : t('common.lock')}
+        aria-label={drawing.locked ? t('common.unlock') : t('common.lock')}
         onClick={() => onUpdate((obj) => ({ ...obj, locked: !obj.locked }))}
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors ${
           drawing.locked
@@ -338,8 +342,8 @@ export function ObjectFloatingToolbar({
       <button
         id="btn-object-delete"
         type="button"
-        title="Delete (Delete)"
-        aria-label="Delete"
+        title={t('floating.deleteShortcut')}
+        aria-label={t('common.delete')}
         onClick={onDelete}
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-black/5 hover:text-[#b84a4a]"
       >
@@ -349,8 +353,8 @@ export function ObjectFloatingToolbar({
       <button
         id="btn-object-save-exit"
         type="button"
-        title="Save & Exit"
-        aria-label="Save & Exit"
+        title={t('common.saveAndExit')}
+        aria-label={t('common.saveAndExit')}
         onClick={onSaveAndExit}
         className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-dark)] text-white transition-colors hover:bg-[var(--accent-dark-hover)]"
       >

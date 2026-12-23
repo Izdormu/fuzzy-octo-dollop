@@ -1,4 +1,5 @@
 import { AlertCircle, X } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
 import type { ConnectionStatus } from '../../types/market';
 import { formatPercentChange, formatPrice } from '../../utils/formatters';
 
@@ -19,6 +20,7 @@ export function LivePriceBadge({
   notice,
   onDismissNotice,
 }: LivePriceBadgeProps) {
+  const { t } = useTranslation();
   const isLive = status === 'connected';
   const isNegative = changePercent !== null && changePercent < 0;
 
@@ -36,7 +38,7 @@ export function LivePriceBadge({
             aria-hidden="true"
           />
           <span className={isLive ? 'text-[var(--live-green)]' : 'text-[#9ca3af]'}>
-            {isLive ? 'Live' : 'Reconnecting...'}
+            {isLive ? t('live.statusLive') : t('live.statusReconnecting')}
           </span>
         </span>
 
@@ -69,7 +71,7 @@ export function LivePriceBadge({
           <button
             type="button"
             onClick={onDismissNotice}
-            aria-label="Dismiss notification"
+            aria-label={t('live.dismissNotice')}
             className="ml-0.5 flex min-h-[28px] min-w-[28px] items-center justify-center rounded p-0.5 text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" />

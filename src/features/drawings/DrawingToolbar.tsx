@@ -26,6 +26,8 @@ import {
   Unlock,
   XCircle,
 } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import type { DrawingToolId, LineToolId, MagnetMode } from './types';
 
 type MenuKind = 'lines' | 'shapes' | 'positions' | 'clear';
@@ -57,29 +59,29 @@ interface DrawingToolbarProps {
 
 interface ToolDef<T extends DrawingToolId> {
   id: T;
-  label: string;
+  labelKey: TranslationKey;
   shortcut?: string;
   icon: typeof TrendingUp;
 }
 
 const LINE_TOOLS: Array<ToolDef<LineToolId>> = [
-  { id: 'trendline', label: 'Trend Line', shortcut: 'Alt+T', icon: TrendingUp },
-  { id: 'ray', label: 'Ray', icon: MoveRight },
-  { id: 'horizontal_line', label: 'Horizontal Line', shortcut: 'Alt+H', icon: Minus },
-  { id: 'horizontal_ray', label: 'Horizontal Ray', icon: ArrowUpRight },
-  { id: 'vertical_line', label: 'Vertical Line', shortcut: 'Alt+V', icon: SeparatorVertical },
-  { id: 'parallel_channel', label: 'Parallel Channel', icon: ListOrdered },
+  { id: 'trendline', labelKey: 'tool.trendline', shortcut: 'Alt+T', icon: TrendingUp },
+  { id: 'ray', labelKey: 'tool.ray', icon: MoveRight },
+  { id: 'horizontal_line', labelKey: 'tool.horizontal_line', shortcut: 'Alt+H', icon: Minus },
+  { id: 'horizontal_ray', labelKey: 'tool.horizontal_ray', icon: ArrowUpRight },
+  { id: 'vertical_line', labelKey: 'tool.vertical_line', shortcut: 'Alt+V', icon: SeparatorVertical },
+  { id: 'parallel_channel', labelKey: 'tool.parallel_channel', icon: ListOrdered },
 ];
 
 const SHAPE_TOOLS: Array<ToolDef<ShapeToolId>> = [
-  { id: 'rectangle', label: 'Rectangle / Zone', shortcut: 'Alt+R', icon: Square },
-  { id: 'text', label: 'Text / Note', icon: Type },
+  { id: 'rectangle', labelKey: 'tool.rectangle', shortcut: 'Alt+R', icon: Square },
+  { id: 'text', labelKey: 'tool.text', icon: Type },
 ];
 
 const POSITION_TOOLS: Array<ToolDef<PositionToolId>> = [
-  { id: 'long_position', label: 'Long Position', icon: ArrowUpRight },
-  { id: 'short_position', label: 'Short Position', icon: ArrowDownRight },
-  { id: 'quick_order', label: 'Quick Order', icon: Crosshair },
+  { id: 'long_position', labelKey: 'tool.long_position', icon: ArrowUpRight },
+  { id: 'short_position', labelKey: 'tool.short_position', icon: ArrowDownRight },
+  { id: 'quick_order', labelKey: 'tool.quick_order', icon: Crosshair },
 ];
 
 function FibIcon() {
@@ -93,7 +95,7 @@ function FibIcon() {
   );
 }
 
-const MENU_WIDTH = 204;
+const MENU_WIDTH = 212;
 
 export function DrawingToolbar({
   activeTool,
@@ -117,6 +119,7 @@ export function DrawingToolbar({
   drawingsCount,
   onClearAll,
 }: DrawingToolbarProps) {
+  const { t } = useTranslation();
   const [openMenu, setOpenMenu] = useState<MenuKind | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const [lastLineTool, setLastLineTool] = useState<LineToolId>('trendline');
@@ -259,12 +262,12 @@ export function DrawingToolbar({
         role={openMenu === 'clear' ? 'dialog' : 'menu'}
         aria-label={
           openMenu === 'lines'
-            ? 'Lines and Channels'
+            ? t('toolbar.linesAndChannels')
             : openMenu === 'shapes'
-              ? 'Shapes and Text'
+              ? t('toolbar.shapesAndText')
               : openMenu === 'positions'
-                ? 'Positions and Orders'
-                : 'Manage drawings'
+                ? t('toolbar.positionsAndOrders')
+                : t('toolbar.manageDrawings')
         }
         data-drawing-keep-active="true"
         onPointerDown={(e) => e.stopPropagation()}
@@ -297,7 +300,7 @@ export function DrawingToolbar({
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{t(item.labelKey)}</span>
                 </span>
                 {item.shortcut && (
                   <span
@@ -334,7 +337,7 @@ export function DrawingToolbar({
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{t(item.labelKey)}</span>
                 </span>
                 {item.shortcut && (
                   <span
@@ -370,7 +373,7 @@ export function DrawingToolbar({
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{item.label}</span>
+                <span>{t(item.labelKey)}</span>
               </button>
             );
           })}
@@ -389,7 +392,7 @@ export function DrawingToolbar({
             >
               <span className="inline-flex items-center gap-2">
                 <Redo2 className="h-3.5 w-3.5" />
-                Redo
+                {t('common.redo')}
               </span>
               <span className="text-[10px] text-[var(--text-muted)]">Ctrl+Y</span>
             </button>
@@ -405,7 +408,7 @@ export function DrawingToolbar({
               className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5"
             >
               {hideAll ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-              <span>{hideAll ? 'Show All Drawings' : 'Hide All Drawings'}</span>
+              <span>{hideAll ? t('toolbar.showAllDrawings') : t('toolbar.hideAllDrawings')}</span>
             </button>
 
             <button
@@ -419,7 +422,7 @@ export function DrawingToolbar({
               className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5"
             >
               {lockAll ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              <span>{lockAll ? 'Unlock All Drawings' : 'Lock All Drawings'}</span>
+              <span>{lockAll ? t('toolbar.unlockAllDrawings') : t('toolbar.lockAllDrawings')}</span>
             </button>
 
             <button
@@ -434,7 +437,7 @@ export function DrawingToolbar({
             >
               <span className="inline-flex items-center gap-2">
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete Selected
+                {t('toolbar.deleteSelected')}
               </span>
               <span className="text-[10px] text-[var(--text-muted)]">Del</span>
             </button>
@@ -444,7 +447,9 @@ export function DrawingToolbar({
             {confirmClearArmed ? (
               <div className="rounded-[var(--radius-sm)] bg-[var(--bg-page)] p-2">
                 <p className="mb-1.5 text-[11px] font-medium text-[var(--text-primary)]">
-                  Clear all {drawingsCount} drawing{drawingsCount === 1 ? '' : 's'}?
+                  {drawingsCount === 1
+                    ? t('toolbar.clearAllConfirmOne', { count: drawingsCount })
+                    : t('toolbar.clearAllConfirmMany', { count: drawingsCount })}
                 </p>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
@@ -452,7 +457,7 @@ export function DrawingToolbar({
                     onClick={() => setConfirmClearArmed(false)}
                     className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/5"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                   <button
                     id="btn-confirm-clear-all"
@@ -463,7 +468,7 @@ export function DrawingToolbar({
                     }}
                     className="rounded-[var(--radius-sm)] bg-[var(--accent-dark)] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
                   >
-                    Clear
+                    {t('common.clear')}
                   </button>
                 </div>
               </div>
@@ -476,7 +481,7 @@ export function DrawingToolbar({
                 className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12px] font-medium text-[#8a2d2d] hover:bg-[#3b2326]/10 disabled:opacity-35"
               >
                 <XCircle className="h-3.5 w-3.5" />
-                <span>Clear All ({drawingsCount})</span>
+                <span>{t('toolbar.clearAllCount', { count: drawingsCount })}</span>
               </button>
             )}
           </div>
@@ -488,10 +493,10 @@ export function DrawingToolbar({
 
   const magnetLabel =
     magnetMode === 'off'
-      ? 'Magnet Mode: Off (Alt+M)'
+      ? t('toolbar.magnetOff')
       : magnetMode === 'weak'
-        ? 'Magnet Mode: Weak OHLC snap (Alt+M)'
-        : 'Magnet Mode: Strong OHLC snap (Alt+M)';
+        ? t('toolbar.magnetWeak')
+        : t('toolbar.magnetStrong');
 
   return (
     <>
@@ -499,7 +504,7 @@ export function DrawingToolbar({
         ref={asideRef}
         id="drawing-toolbar"
         data-drawing-keep-active="true"
-        aria-label="Drawing tools"
+        aria-label={t('toolbar.drawingToolsAria')}
         className="no-scrollbar overscroll-contain z-20 flex w-10 shrink-0 flex-col items-center justify-between overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1 sm:w-11 sm:py-1.5"
       >
         {/* Top group: 6 compact tool buttons */}
@@ -507,8 +512,8 @@ export function DrawingToolbar({
           <button
             id="tool-cursor"
             type="button"
-            title="Cursor / Crosshair (Esc)"
-            aria-label="Cursor"
+            title={`${t('tool.cursor')} (Esc)`}
+            aria-label={t('tool.cursorAria')}
             aria-pressed={activeTool === 'cursor'}
             onClick={() => handleToolClick('cursor')}
             className={btnClass(activeTool === 'cursor')}
@@ -524,8 +529,8 @@ export function DrawingToolbar({
             }}
             id="tool-lines-menu"
             type="button"
-            title={`Lines & Channels (${currentLineDef.label})`}
-            aria-label="Lines & Channels"
+            title={`${t('toolbar.linesAndChannels')} (${t(currentLineDef.labelKey)})`}
+            aria-label={t('toolbar.linesAndChannels')}
             aria-haspopup="menu"
             aria-expanded={openMenu === 'lines'}
             aria-pressed={isLineActive}
@@ -542,8 +547,8 @@ export function DrawingToolbar({
           <button
             id="tool-fibonacci"
             type="button"
-            title="Fibonacci Retracement (Alt+F)"
-            aria-label="Fibonacci Retracement"
+            title={`${t('tool.fibonacci')} (Alt+F)`}
+            aria-label={t('tool.fibonacci')}
             aria-pressed={activeTool === 'fibonacci'}
             onClick={() => handleToolClick('fibonacci')}
             className={btnClass(activeTool === 'fibonacci')}
@@ -557,8 +562,8 @@ export function DrawingToolbar({
             }}
             id="tool-shapes-menu"
             type="button"
-            title={`Shapes & Text (${currentShapeDef.label})`}
-            aria-label="Shapes & Text"
+            title={`${t('toolbar.shapesAndText')} (${t(currentShapeDef.labelKey)})`}
+            aria-label={t('toolbar.shapesAndText')}
             aria-haspopup="menu"
             aria-expanded={openMenu === 'shapes'}
             aria-pressed={isShapeActive}
@@ -578,8 +583,8 @@ export function DrawingToolbar({
             }}
             id="tool-positions-menu"
             type="button"
-            title={`Positions & Orders (${currentPositionDef.label})`}
-            aria-label="Positions & Orders"
+            title={`${t('toolbar.positionsAndOrders')} (${t(currentPositionDef.labelKey)})`}
+            aria-label={t('toolbar.positionsAndOrders')}
             aria-haspopup="menu"
             aria-expanded={openMenu === 'positions'}
             aria-pressed={isPositionActive}
@@ -596,8 +601,8 @@ export function DrawingToolbar({
           <button
             id="tool-measure"
             type="button"
-            title="Measure Tool"
-            aria-label="Measure Tool"
+            title={t('tool.measure')}
+            aria-label={t('tool.measure')}
             aria-pressed={activeTool === 'measure'}
             onClick={() => handleToolClick('measure')}
             className={btnClass(activeTool === 'measure')}
@@ -633,8 +638,8 @@ export function DrawingToolbar({
           <button
             id="tool-stay-drawing"
             type="button"
-            title="Stay in Drawing Mode"
-            aria-label="Stay in Drawing Mode"
+            title={t('toolbar.stayDrawing')}
+            aria-label={t('toolbar.stayDrawing')}
             aria-pressed={stayInDrawingMode}
             onClick={onToggleStayInDrawingMode}
             className={btnClass(stayInDrawingMode)}
@@ -645,8 +650,8 @@ export function DrawingToolbar({
           <button
             id="tool-object-tree"
             type="button"
-            title={`Object Tree (${drawingsCount})`}
-            aria-label="Object Tree"
+            title={t('toolbar.objectTreeCount', { count: drawingsCount })}
+            aria-label={t('toolbar.objectTree')}
             aria-pressed={isObjectTreeOpen}
             onClick={onToggleObjectTree}
             className={btnClass(isObjectTreeOpen)}
@@ -663,8 +668,8 @@ export function DrawingToolbar({
           <button
             id="tool-undo"
             type="button"
-            title="Undo (Ctrl+Z)"
-            aria-label="Undo"
+            title={t('toolbar.undoShortcut')}
+            aria-label={t('common.undo')}
             disabled={!canUndo}
             onClick={onUndo}
             className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30"
@@ -678,8 +683,8 @@ export function DrawingToolbar({
             }}
             id="tool-clear-menu"
             type="button"
-            title="Manage / Clear Drawings"
-            aria-label="Manage drawings"
+            title={t('toolbar.manageClearDrawings')}
+            aria-label={t('toolbar.manageDrawings')}
             aria-haspopup="dialog"
             aria-expanded={openMenu === 'clear'}
             onClick={() => toggleMenu('clear', 224, true)}

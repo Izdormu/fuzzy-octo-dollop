@@ -1,3 +1,5 @@
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import type { AppTabId } from '../../types/market';
 import { APP_TABS } from './tabsConfig';
 
@@ -6,11 +8,18 @@ interface TabsBarProps {
   onTabChange: (tabId: AppTabId) => void;
 }
 
+const TAB_LABEL_KEYS: Record<AppTabId, TranslationKey> = {
+  charts: 'tabs.charts',
+  analytics: 'tabs.analytics',
+};
+
 export function TabsBar({ activeTab, onTabChange }: TabsBarProps) {
+  const { t } = useTranslation();
+
   return (
     <nav
       role="tablist"
-      aria-label="Terminal sections"
+      aria-label={t('tabs.ariaLabel')}
       className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
     >
       {APP_TABS.map((tab) => {
@@ -29,7 +38,7 @@ export function TabsBar({ activeTab, onTabChange }: TabsBarProps) {
                 : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
             }`}
           >
-            {tab.label}
+            {t(TAB_LABEL_KEYS[tab.id])}
           </button>
         );
       })}

@@ -24,6 +24,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
 import type {
   Candle,
   IndicatorSettings,
@@ -146,6 +147,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     },
     ref,
   ) {
+    const { t } = useTranslation();
     const containerRef = useRef<HTMLDivElement | null>(null);
     const chartRef = useRef<IChartApi | null>(null);
     const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -924,7 +926,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/70 backdrop-blur-[1px]">
             <div className="inline-flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] font-medium text-[var(--text-primary)] shadow-sm">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
-              <span>Loading chart...</span>
+              <span>{t('chart.loading')}</span>
             </div>
           </div>
         )}
@@ -940,7 +942,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-2 text-[13px] font-semibold text-white transition-transform active:scale-[0.97] hover:bg-[var(--accent-dark-hover)] sm:min-h-0 sm:px-3.5 sm:py-1.5 sm:text-[12px]"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Try again
+                {t('chart.tryAgain')}
               </button>
             </div>
           </div>

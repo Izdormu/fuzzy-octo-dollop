@@ -1,4 +1,6 @@
 import { ClipboardList } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import { TIMEFRAMES } from '../../services/bybit';
 import type { IndicatorSettings, TimeframeId } from '../../types/market';
 import type { PriceScaleModeId } from '../drawings/types';
@@ -19,6 +21,7 @@ interface ChartToolbarProps {
 interface IndicatorPillConfig {
   key: keyof IndicatorSettings;
   label: string;
+  labelKey?: TranslationKey;
   dotColor: string;
   activeBorder: string;
 }
@@ -26,8 +29,17 @@ interface IndicatorPillConfig {
 const INDICATOR_PILLS: IndicatorPillConfig[] = [
   { key: 'sma20', label: 'SMA 20', dotColor: '#374151', activeBorder: '#6b7280' },
   { key: 'ema50', label: 'EMA 50', dotColor: '#9ca3af', activeBorder: '#9ca3af' },
-  { key: 'volume', label: 'Volume', dotColor: '#1c1d1f', activeBorder: '#6b7280' },
+  { key: 'volume', label: 'Volume', labelKey: 'toolbar.volume', dotColor: '#1c1d1f', activeBorder: '#6b7280' },
 ];
+
+const TF_LABEL_KEYS: Record<TimeframeId, TranslationKey> = {
+  '1m': 'tf.1m',
+  '5m': 'tf.5m',
+  '15m': 'tf.15m',
+  '1h': 'tf.1h',
+  '4h': 'tf.4h',
+  '1d': 'tf.1d',
+};
 
 export function ChartToolbar({
   timeframe,
@@ -41,11 +53,13 @@ export function ChartToolbar({
   isOrderPanelOpen,
   onToggleOrderPanel,
 }: ChartToolbarProps) {
+  const { t } = useTranslation();
+
   return (
     <div className="no-scrollbar flex shrink-0 items-center justify-start gap-1 overflow-x-auto border-y border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] whitespace-nowrap sm:flex-wrap sm:justify-between sm:gap-2 sm:overflow-visible sm:py-1.5">
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
         <span className="mr-1 hidden text-[12px] text-[var(--text-muted)] sm:inline">
-          Timeframe:
+          {t('toolbar.timeframe')}
         </span>
         {TIMEFRAMES.map((tf) => {
           const isActive = tf.id === timeframe;
@@ -62,7 +76,7 @@ export function ChartToolbar({
                   : 'font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
               }`}
             >
-              {tf.label}
+              {t(TF_LABEL_KEYS[tf.id])}
             </button>
           );
         })}
@@ -72,7 +86,7 @@ export function ChartToolbar({
 
       <div className="flex shrink-0 items-center gap-1 sm:flex-wrap sm:gap-1.5">
         <span className="mr-0.5 hidden text-[12px] text-[var(--text-muted)] sm:inline">
-          Indicators:
+          {t('toolbar.indicators')}
         </span>
 
         {INDICATOR_PILLS.map((pill) => {
@@ -98,20 +112,20 @@ export function ChartToolbar({
                 }}
                 aria-hidden="true"
               />
-              {pill.label}
+              {pill.labelKey ? t(pill.labelKey) : pill.label}
             </button>
           );
         })}
 
         <div
           role="group"
-          aria-label="Price scale mode"
+          aria-label={t('toolbar.priceScaleAria')}
           className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
         >
           <button
             id="btn-scale-log"
             type="button"
-            title="Logarithmic price scale"
+            title={t('toolbar.logTitle')}
             aria-pressed={priceScaleMode === 'log'}
             onClick={() => onPriceScaleModeChange(priceScaleMode === 'log' ? 'normal' : 'log')}
             className={`min-h-[26px] rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
@@ -120,12 +134,12 @@ export function ChartToolbar({
                 : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
             }`}
           >
-            Log
+            {t('toolbar.log')}
           </button>
           <button
             id="btn-scale-pct"
             type="button"
-            title="Percentage price scale"
+            title={t('toolbar.pctTitle')}
             aria-pressed={priceScaleMode === 'percent'}
             onClick={() => onPriceScaleModeChange(priceScaleMode === 'percent' ? 'normal' : 'percent')}
             className={`min-h-[26px] rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
@@ -139,7 +153,7 @@ export function ChartToolbar({
           <button
             id="btn-autoscale"
             type="button"
-            title="Auto-scale price axis and fit content"
+            title={t('toolbar.autoTitle')}
             aria-pressed={isAutoScale}
             onClick={onAutoScale}
             className={`min-h-[26px] rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
@@ -148,7 +162,7 @@ export function ChartToolbar({
                 : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
             }`}
           >
-            Auto
+            {t('toolbar.auto')}
           </button>
         </div>
 
@@ -164,7 +178,7 @@ export function ChartToolbar({
           }`}
         >
           <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-          Order
+          {t('toolbar.order')}
         </button>
       </div>
     </div>

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import {
   cloneFibSettings,
   createDefaultFibSettings,
@@ -18,16 +20,16 @@ interface FibSettingsModalProps {
   onClose: () => void;
 }
 
-const LINE_STYLES: Array<{ id: LineStyleType; label: string }> = [
-  { id: 'solid', label: 'Solid' },
-  { id: 'dashed', label: 'Dashed' },
-  { id: 'dotted', label: 'Dotted' },
+const LINE_STYLES: Array<{ id: LineStyleType; labelKey: TranslationKey }> = [
+  { id: 'solid', labelKey: 'lineStyle.solid' },
+  { id: 'dashed', labelKey: 'lineStyle.dashed' },
+  { id: 'dotted', labelKey: 'lineStyle.dotted' },
 ];
 
-const ALIGN_OPTIONS: Array<{ id: FibLabelAlign; label: string }> = [
-  { id: 'left', label: 'Left' },
-  { id: 'center', label: 'Center' },
-  { id: 'right', label: 'Right' },
+const ALIGN_OPTIONS: Array<{ id: FibLabelAlign; labelKey: TranslationKey }> = [
+  { id: 'left', labelKey: 'common.left' },
+  { id: 'center', labelKey: 'common.center' },
+  { id: 'right', labelKey: 'common.right' },
 ];
 
 export function FibSettingsModal({
@@ -38,6 +40,7 @@ export function FibSettingsModal({
   onSaveAndExit,
   onClose,
 }: FibSettingsModalProps) {
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<FibSettings>(() => cloneFibSettings(initialSettings));
   const [savedFeedback, setSavedFeedback] = useState(false);
 
@@ -125,19 +128,19 @@ export function FibSettingsModal({
         data-drawing-keep-active="true"
         role="dialog"
         aria-modal="true"
-        aria-label="Fibonacci Retracement Settings"
+        aria-label={t('fib.title')}
         onPointerDown={(e) => e.stopPropagation()}
         className="relative z-10 flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 py-2.5">
           <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            Fibonacci Retracement Settings
+            {t('fib.title')}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Fibonacci settings"
+            aria-label={t('fib.closeAria')}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -156,7 +159,7 @@ export function FibSettingsModal({
                 onChange={(e) => apply({ ...settings, reversed: e.target.checked })}
                 className="accent-[var(--accent-dark)]"
               />
-              <span>Reverse</span>
+              <span>{t('fib.reverse')}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px]">
               <input
@@ -166,7 +169,7 @@ export function FibSettingsModal({
                 onChange={(e) => apply({ ...settings, extendLeft: e.target.checked })}
                 className="accent-[var(--accent-dark)]"
               />
-              <span>Extend Left</span>
+              <span>{t('fib.extendLeft')}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px]">
               <input
@@ -176,7 +179,7 @@ export function FibSettingsModal({
                 onChange={(e) => apply({ ...settings, extendRight: e.target.checked })}
                 className="accent-[var(--accent-dark)]"
               />
-              <span>Extend Right</span>
+              <span>{t('fib.extendRight')}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px]">
               <input
@@ -186,7 +189,7 @@ export function FibSettingsModal({
                 onChange={(e) => apply({ ...settings, monochrome: e.target.checked })}
                 className="accent-[var(--accent-dark)]"
               />
-              <span>Monochrome</span>
+              <span>{t('fib.monochrome')}</span>
             </label>
           </div>
 
@@ -194,7 +197,7 @@ export function FibSettingsModal({
           <div className="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-page)]/60 p-3 sm:grid-cols-2">
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>Background Fill Opacity</span>
+                <span>{t('fib.fillOpacity')}</span>
                 <span className="font-semibold text-[var(--text-primary)] tabular-nums">
                   {Math.round(settings.fillOpacity * 100)}%
                 </span>
@@ -212,7 +215,9 @@ export function FibSettingsModal({
             </div>
 
             <div className="space-y-1">
-              <span className="block text-[11px] text-[var(--text-secondary)]">Line Width & Style</span>
+              <span className="block text-[11px] text-[var(--text-secondary)]">
+                {t('fib.lineWidthStyle')}
+              </span>
               <div className="flex items-center gap-1">
                 {[1, 2, 3].map((w) => (
                   <button
@@ -239,7 +244,7 @@ export function FibSettingsModal({
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                     }`}
                   >
-                    {st.label}
+                    {t(st.labelKey)}
                   </button>
                 ))}
               </div>
@@ -253,7 +258,7 @@ export function FibSettingsModal({
                   onChange={(e) => apply({ ...settings, showRatio: e.target.checked })}
                   className="accent-[var(--accent-dark)]"
                 />
-                <span>Show ratio</span>
+                <span>{t('fib.showRatio')}</span>
               </label>
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
@@ -262,12 +267,12 @@ export function FibSettingsModal({
                   onChange={(e) => apply({ ...settings, showPrice: e.target.checked })}
                   className="accent-[var(--accent-dark)]"
                 />
-                <span>Show price</span>
+                <span>{t('fib.showPrice')}</span>
               </label>
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px]">
-              <span className="text-[var(--text-secondary)]">Labels:</span>
+              <span className="text-[var(--text-secondary)]">{t('fib.labels')}</span>
               {ALIGN_OPTIONS.map((al) => (
                 <button
                   key={al.id}
@@ -279,7 +284,7 @@ export function FibSettingsModal({
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                   }`}
                 >
-                  {al.label}
+                  {t(al.labelKey)}
                 </button>
               ))}
             </div>
@@ -289,7 +294,10 @@ export function FibSettingsModal({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                Levels ({settings.levels.filter((l) => l.enabled).length}/{settings.levels.length})
+                {t('fib.levelsCount', {
+                  enabled: settings.levels.filter((l) => l.enabled).length,
+                  total: settings.levels.length,
+                })}
               </span>
               <button
                 id="btn-fib-add-level"
@@ -298,7 +306,7 @@ export function FibSettingsModal({
                 className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-black/5"
               >
                 <Plus className="h-3 w-3" />
-                Add Level
+                {t('fib.addLevel')}
               </button>
             </div>
 
@@ -311,7 +319,7 @@ export function FibSettingsModal({
                   <input
                     type="checkbox"
                     checked={lvl.enabled}
-                    aria-label={`Enable level ${lvl.ratio}`}
+                    aria-label={t('fib.enableLevel', { ratio: lvl.ratio })}
                     onChange={() => handleToggleLevel(lvl.id)}
                     className="accent-[var(--accent-dark)]"
                   />
@@ -319,21 +327,21 @@ export function FibSettingsModal({
                     type="number"
                     step="0.001"
                     value={lvl.ratio}
-                    aria-label={`Ratio for level ${lvl.ratio}`}
+                    aria-label={t('fib.ratioForLevel', { ratio: lvl.ratio })}
                     onChange={(e) => handleRatioChange(lvl.id, e.target.value)}
                     className="w-full min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-page)] px-1.5 py-0.5 text-[12px] font-medium tabular-nums focus:border-[var(--accent-dark)] focus:outline-none"
                   />
                   <input
                     type="color"
                     value={settings.monochrome ? '#4b5563' : lvl.color}
-                    aria-label={`Color for level ${lvl.ratio}`}
+                    aria-label={t('fib.colorForLevel', { ratio: lvl.ratio })}
                     onChange={(e) => handleColorChange(lvl.id, e.target.value)}
                     className="h-5 w-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
                   />
                   <button
                     type="button"
-                    title="Remove level"
-                    aria-label={`Remove level ${lvl.ratio}`}
+                    title={t('fib.removeLevel')}
+                    aria-label={t('fib.removeLevelAria', { ratio: lvl.ratio })}
                     disabled={settings.levels.length <= 1}
                     onClick={() => handleRemoveLevel(lvl.id)}
                     className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[#b84a4a] disabled:opacity-30"
@@ -356,7 +364,7 @@ export function FibSettingsModal({
               className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5"
             >
               {savedFeedback && <Check className="h-3.5 w-3.5 text-[#1f8a5b]" />}
-              {savedFeedback ? 'Saved as Default' : 'Save as Default'}
+              {savedFeedback ? t('fib.savedDefault') : t('fib.saveDefault')}
             </button>
             <button
               id="btn-fib-reset"
@@ -365,19 +373,19 @@ export function FibSettingsModal({
               className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Reset to Defaults
+              {t('fib.resetDefaults')}
             </button>
           </div>
           <button
             id="btn-fib-save-exit"
             type="button"
-            title="Save & Exit"
-            aria-label="Save & Exit"
+            title={t('common.saveAndExit')}
+            aria-label={t('common.saveAndExit')}
             onClick={onSaveAndExit}
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
           >
             <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-            <span>Save &amp; Exit</span>
+            <span>{t('common.saveAndExit')}</span>
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useTranslation } from '../../i18n/LanguageContext';
 import type { IndicatorSettings, LegendSnapshot, MarketType } from '../../types/market';
 import { formatPrice, formatVolume } from '../../utils/formatters';
 
@@ -18,6 +19,7 @@ export function ChartLegend({
   indicators,
   snapshot,
 }: ChartLegendProps) {
+  const { t } = useTranslation();
   const { candle, sma20, ema50 } = snapshot;
   const showSma = indicators.sma20 && sma20 !== null;
   const showEma = indicators.ema50 && ema50 !== null;
@@ -32,7 +34,7 @@ export function ChartLegend({
           {symbol}
         </span>
         <span className="text-[var(--text-muted)]">
-          {timeframeLabel} · {marketType === 'linear' ? 'Bybit Futures' : 'Bybit Spot'}
+          {timeframeLabel} · {marketType === 'linear' ? t('market.bybitFutures') : t('market.bybitSpot')}
         </span>
 
         {candle && (
@@ -62,7 +64,7 @@ export function ChartLegend({
               </span>
             </span>
             <span>
-              <span className="text-[var(--text-muted)]">Vol: </span>
+              <span className="text-[var(--text-muted)]">{t('legend.vol')} </span>
               <span className="font-semibold text-[var(--text-primary)]">
                 {formatVolume(candle.volume)}
               </span>

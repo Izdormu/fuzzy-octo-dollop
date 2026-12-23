@@ -22,6 +22,8 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { useTranslation, type TranslateFn } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import { formatPrice } from '../../utils/formatters';
 import { isPositionOrOrder, type DrawingObject } from './types';
 import { calculatePositionMetrics } from './utils/positionMath';
@@ -79,38 +81,44 @@ function getDrawingIcon(d: DrawingObject) {
   }
 }
 
-function getDrawingTitle(d: DrawingObject): string {
+const ORDER_TYPE_KEYS: Record<'limit' | 'stop' | 'market', TranslationKey> = {
+  limit: 'orderType.limit',
+  stop: 'orderType.stop',
+  market: 'orderType.market',
+};
+
+function getDrawingTitle(d: DrawingObject, t: TranslateFn): string {
   switch (d.type) {
     case 'trendline':
-      return 'Trend Line';
+      return t('tool.trendline');
     case 'ray':
-      return 'Ray';
+      return t('tool.ray');
     case 'horizontal_line':
-      return 'Horizontal Line';
+      return t('tool.horizontal_line');
     case 'horizontal_ray':
-      return 'Horizontal Ray';
+      return t('tool.horizontal_ray');
     case 'vertical_line':
-      return 'Vertical Line';
+      return t('tool.vertical_line');
     case 'parallel_channel':
-      return 'Parallel Channel';
+      return t('tool.parallel_channel');
     case 'fibonacci':
-      return 'Fibonacci Retracement';
+      return t('tool.fibonacci');
     case 'rectangle':
-      return d.label.trim() ? `Zone: ${d.label.trim()}` : 'Rectangle / Zone';
+      return d.label.trim() ? t('tree.zonePrefix', { label: d.label.trim() }) : t('tool.rectangle');
     case 'text':
-      return d.text.trim() ? d.text.trim() : 'Text Note';
+      return d.text.trim() ? d.text.trim() : t('tree.textNote');
     case 'measure':
-      return 'Measure';
+      return t('tool.measureShort');
     case 'long_position':
-      return 'Long Position';
+      return t('tool.long_position');
     case 'short_position':
-      return 'Short Position';
+      return t('tool.short_position');
     case 'graphical_order':
-      return `${d.side.toUpperCase()} ${d.orderType.toUpperCase()}`;
+      return `${d.side.toUpperCase()} ${t(ORDER_TYPE_KEYS[d.orderType]).toUpperCase()}`;
   }
 }
 
-function getDrawingSubtitle(d: DrawingObject, precision: number): string {
+function getDrawingSubtitle(d: DrawingObject, precision: number, t: TranslateFn): string {
   if (d.type === 'horizontal_line' || d.type === 'horizontal_ray') {
     return formatPrice(d.point.price, precision);
   }
@@ -127,10 +135,14 @@ function getDrawingSubtitle(d: DrawingObject, precision: number): string {
   if (d.type === 'text') {
     return formatPrice(d.point.price, precision);
   }
-  if (d.type === 'trendline' || d.type === 'ray' || d.type === 'fibonacci' || d.type === 'rectangle' || d.type === 'measure') {
-    return `${formatPrice(d.points[0].price, precision)} → ${formatPrice(d.points[1].price, precision)}`;
-  }
-  if (d.type === 'parallel_channel') {
+  if (
+    d.type === 'trendline' ||
+    d.type === 'ray' ||
+    d.type === 'fibonacci' ||
+    d.type === 'rectangle' ||
+    d.type === 'measure' ||
+    d.type === 'parallel_channel'
+  ) {
     return `${formatPrice(d.points[0].price, precision)} → ${formatPrice(d.points[1].price, precision)}`;
   }
   const metrics = calculatePositionMetrics({
@@ -141,7 +153,7 @@ function getDrawingSubtitle(d: DrawingObject, precision: number): string {
     risk: d.risk,
   });
   const rr = metrics.riskReward !== null ? ` · R:R ${metrics.riskReward.toFixed(2)}` : '';
-  return `Entry ${formatPrice(d.entryPrice, precision)}${rr}`;
+  return `${t('tree.entrySubtitle', { price: formatPrice(d.entryPrice, precision) })}${rr}`;
 }
 
 function supportsSettings(d: DrawingObject): boolean {
@@ -169,6 +181,7 @@ export function ObjectTreePanel({
   onClearAll,
   onClose,
 }: ObjectTreePanelProps) {
+  const { t } = useTranslation();
   const [confirmClear, setConfirmClear] = useState(false);
 
   const ordered = drawings.slice().reverse();
@@ -184,7 +197,7 @@ export function ObjectTreePanel({
       <aside
         id="object-tree-panel"
         data-drawing-keep-active="true"
-        aria-label="Object tree and layers"
+        aria-label={t('tree.ariaLabel')}
         onPointerDown={(e) => e.stopPropagation()}
         className="fixed inset-x-0 bottom-0 z-40 flex max-h-[70dvh] shrink-0 flex-col rounded-t-2xl border-t border-[var(--border-subtle)] bg-[#f5f6f7] pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.16)] sm:static sm:z-auto sm:max-h-none sm:w-64 sm:rounded-none sm:border-t-0 sm:border-l sm:pb-0 sm:shadow-none"
       >
@@ -198,16 +211,16 @@ export function ObjectTreePanel({
           <div className="flex flex-col">
             <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
               <Layers className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-              Object Tree ({drawings.length})
+              {t('toolbar.objectTreeCount', { count: drawings.length })}
             </span>
             <span className="mt-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-              {symbol} layers
+              {t('tree.layers', { symbol })}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close object tree"
+            aria-label={t('tree.closeAria')}
             className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] sm:min-h-0 sm:min-w-0 sm:rounded sm:p-1"
           >
             <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
@@ -219,8 +232,8 @@ export function ObjectTreePanel({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
+              title={t('toolbar.undoShortcut')}
+              aria-label={t('common.undo')}
               disabled={!canUndo}
               onClick={onUndo}
               className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-black/5 disabled:opacity-35"
@@ -229,8 +242,8 @@ export function ObjectTreePanel({
             </button>
             <button
               type="button"
-              title="Redo (Ctrl+Shift+Z)"
-              aria-label="Redo"
+              title={t('toolbar.redoShortcut')}
+              aria-label={t('common.redo')}
               disabled={!canRedo}
               onClick={onRedo}
               className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-black/5 disabled:opacity-35"
@@ -239,8 +252,8 @@ export function ObjectTreePanel({
             </button>
             <button
               type="button"
-              title={hideAll ? 'Show all drawings' : 'Hide all drawings'}
-              aria-label={hideAll ? 'Show all drawings' : 'Hide all drawings'}
+              title={hideAll ? t('toolbar.showAllDrawings') : t('toolbar.hideAllDrawings')}
+              aria-label={hideAll ? t('toolbar.showAllDrawings') : t('toolbar.hideAllDrawings')}
               aria-pressed={hideAll}
               onClick={onToggleHideAll}
               className={`flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] border transition-colors ${
@@ -253,8 +266,8 @@ export function ObjectTreePanel({
             </button>
             <button
               type="button"
-              title={lockAll ? 'Unlock all drawings' : 'Lock all drawings'}
-              aria-label={lockAll ? 'Unlock all drawings' : 'Lock all drawings'}
+              title={lockAll ? t('toolbar.unlockAllDrawings') : t('toolbar.lockAllDrawings')}
+              aria-label={lockAll ? t('toolbar.unlockAllDrawings') : t('toolbar.lockAllDrawings')}
               aria-pressed={lockAll}
               onClick={onToggleLockAll}
               className={`flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] border transition-colors ${
@@ -274,7 +287,7 @@ export function ObjectTreePanel({
                 onClick={() => setConfirmClear(false)}
                 className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-1 text-[10px] font-medium text-[var(--text-secondary)]"
               >
-                No
+                {t('common.no')}
               </button>
               <button
                 id="btn-tree-confirm-clear"
@@ -285,7 +298,7 @@ export function ObjectTreePanel({
                 }}
                 className="rounded-[var(--radius-sm)] bg-[var(--accent-dark)] px-2 py-1 text-[10px] font-semibold text-white"
               >
-                Clear
+                {t('common.clear')}
               </button>
             </div>
           ) : (
@@ -296,7 +309,7 @@ export function ObjectTreePanel({
               onClick={() => setConfirmClear(true)}
               className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-semibold text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] disabled:opacity-35"
             >
-              Clear All
+              {t('common.clearAll')}
             </button>
           )}
         </div>
@@ -305,7 +318,7 @@ export function ObjectTreePanel({
         <div className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-1">
           {ordered.length === 0 ? (
             <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--border-subtle)] px-3 py-5 text-center text-[11px] text-[var(--text-muted)]">
-              No drawings on {symbol} yet. Select a tool from the left rail to start marking up the chart.
+              {t('tree.empty', { symbol })}
             </p>
           ) : (
             ordered.map((item) => {
@@ -328,10 +341,10 @@ export function ObjectTreePanel({
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-[11px] font-semibold text-[var(--text-primary)]">
-                        {getDrawingTitle(item)}
+                        {getDrawingTitle(item, t)}
                       </div>
                       <div className="truncate text-[10px] text-[var(--text-muted)] tabular-nums">
-                        {getDrawingSubtitle(item, precision)}
+                        {getDrawingSubtitle(item, precision, t)}
                       </div>
                     </div>
                   </div>
@@ -342,8 +355,8 @@ export function ObjectTreePanel({
                   >
                     <button
                       type="button"
-                      title={item.visible ? 'Hide' : 'Show'}
-                      aria-label={item.visible ? 'Hide drawing' : 'Show drawing'}
+                      title={item.visible ? t('common.hide') : t('common.show')}
+                      aria-label={item.visible ? t('tree.hideDrawing') : t('tree.showDrawing')}
                       onClick={() => onToggleVisibility(item.id)}
                       className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]"
                     >
@@ -351,8 +364,8 @@ export function ObjectTreePanel({
                     </button>
                     <button
                       type="button"
-                      title={item.locked ? 'Unlock' : 'Lock'}
-                      aria-label={item.locked ? 'Unlock drawing' : 'Lock drawing'}
+                      title={item.locked ? t('common.unlock') : t('common.lock')}
+                      aria-label={item.locked ? t('tree.unlockDrawing') : t('tree.lockDrawing')}
                       onClick={() => onToggleLock(item.id)}
                       className={`rounded p-1 hover:bg-black/5 ${
                         item.locked ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
@@ -363,8 +376,8 @@ export function ObjectTreePanel({
                     {supportsSettings(item) && (
                       <button
                         type="button"
-                        title="Settings"
-                        aria-label="Drawing settings"
+                        title={t('common.settings')}
+                        aria-label={t('tree.drawingSettings')}
                         onClick={() => onOpenSettings(item.id)}
                         className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]"
                       >
@@ -373,8 +386,8 @@ export function ObjectTreePanel({
                     )}
                     <button
                       type="button"
-                      title="Delete"
-                      aria-label="Delete drawing"
+                      title={t('common.delete')}
+                      aria-label={t('tree.deleteDrawing')}
                       onClick={() => onDelete(item.id)}
                       className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[#b84a4a]"
                     >

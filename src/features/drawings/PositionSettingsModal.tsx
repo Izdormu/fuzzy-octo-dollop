@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
+import { useTranslation } from '../../i18n/LanguageContext';
 import { formatPrice } from '../../utils/formatters';
 import type { GraphicalOrderDrawing, PositionDrawing } from './types';
 import {
@@ -26,6 +27,7 @@ export function PositionSettingsModal({
   onSaveAndExit,
   onClose,
 }: PositionSettingsModalProps) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<PositionDrawing | GraphicalOrderDrawing>(drawing);
 
   useEffect(() => {
@@ -66,19 +68,21 @@ export function PositionSettingsModal({
         data-drawing-keep-active="true"
         role="dialog"
         aria-modal="true"
-        aria-label="Position and risk settings"
+        aria-label={t('pos.ariaLabel')}
         onPointerDown={(e) => e.stopPropagation()}
         className="relative z-10 flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 py-2.5">
           <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            {draft.side === 'long' ? 'Long' : 'Short'}{' '}
-            {draft.type === 'graphical_order' ? 'Order' : 'Position'} Settings
+            {t('pos.title', {
+              side: draft.side === 'long' ? t('side.long') : t('side.short'),
+              kind: draft.type === 'graphical_order' ? t('orderKind.order') : t('orderKind.position'),
+            })}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close position settings"
+            aria-label={t('pos.closeAria')}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -89,7 +93,9 @@ export function PositionSettingsModal({
           {/* Prices */}
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">Entry</span>
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('pos.entry')}
+              </span>
               <input
                 type="number"
                 step="any"
@@ -102,12 +108,14 @@ export function PositionSettingsModal({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">Stop Loss</span>
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('pos.stopLoss')}
+              </span>
               <input
                 type="number"
                 step="any"
                 value={draft.slPrice ?? ''}
-                placeholder="None"
+                placeholder={t('common.none')}
                 onChange={(e) => {
                   const raw = e.target.value;
                   if (draft.type === 'graphical_order' && raw === '') {
@@ -121,12 +129,14 @@ export function PositionSettingsModal({
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">Take Profit</span>
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('pos.takeProfit')}
+              </span>
               <input
                 type="number"
                 step="any"
                 value={draft.tpPrice ?? ''}
-                placeholder="None"
+                placeholder={t('common.none')}
                 onChange={(e) => {
                   const raw = e.target.value;
                   if (draft.type === 'graphical_order' && raw === '') {
@@ -144,11 +154,7 @@ export function PositionSettingsModal({
           {(metrics.slInvalid || metrics.tpInvalid) && (
             <div className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[#b84a4a]/40 bg-[#3b2326]/10 px-2.5 py-1.5 text-[11px] text-[#8a2d2d]">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                {draft.side === 'long'
-                  ? 'For Long, Stop Loss should be below Entry and Take Profit above Entry.'
-                  : 'For Short, Stop Loss should be above Entry and Take Profit below Entry.'}
-              </span>
+              <span>{draft.side === 'long' ? t('pos.invalidLong') : t('pos.invalidShort')}</span>
             </div>
           )}
 
@@ -156,7 +162,7 @@ export function PositionSettingsModal({
           <div className="grid grid-cols-2 gap-2.5">
             <label className="space-y-1">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Account Deposit (USDT)
+                {t('pos.depositUsdt')}
               </span>
               <input
                 type="number"
@@ -176,7 +182,7 @@ export function PositionSettingsModal({
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  Risk per Trade
+                  {t('pos.riskPerTrade')}
                 </span>
                 <div className="inline-flex rounded border border-[var(--border-subtle)] p-0.5 text-[10px]">
                   <button
@@ -220,7 +226,7 @@ export function PositionSettingsModal({
 
             <label className="space-y-1">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Leverage (x)
+                {t('pos.leverage')}
               </span>
               <input
                 type="number"
@@ -240,7 +246,7 @@ export function PositionSettingsModal({
 
             <label className="space-y-1">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Fee per Side (%)
+                {t('pos.feePerSide')}
               </span>
               <input
                 type="number"
@@ -266,13 +272,13 @@ export function PositionSettingsModal({
               onChange={(e) => patch({ ...draft, monochrome: e.target.checked })}
               className="accent-[var(--accent-dark)]"
             />
-            <span>Monochrome display (pure black & gray)</span>
+            <span>{t('pos.monoDisplay')}</span>
           </label>
 
           {/* Computed summary */}
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-[11px] tabular-nums">
             <div className="flex justify-between">
-              <span className="text-[var(--text-muted)]">Entry</span>
+              <span className="text-[var(--text-muted)]">{t('pos.entry')}</span>
               <span className="font-semibold">{formatPrice(draft.entryPrice, precision)}</span>
             </div>
             <div className="flex justify-between">
@@ -282,7 +288,7 @@ export function PositionSettingsModal({
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--text-muted)]">Size</span>
+              <span className="text-[var(--text-muted)]">{t('pos.size')}</span>
               <span className="font-semibold">
                 {metrics.positionQty !== null
                   ? `${formatQty(metrics.positionQty)} ${baseAsset}`
@@ -290,25 +296,25 @@ export function PositionSettingsModal({
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--text-muted)]">Est. Margin</span>
+              <span className="text-[var(--text-muted)]">{t('pos.estMargin')}</span>
               <span className="font-semibold">
                 {metrics.estimatedMargin !== null ? formatUsd(metrics.estimatedMargin) : '—'}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--text-muted)]">Est. Fee (R/T)</span>
+              <span className="text-[var(--text-muted)]">{t('pos.estFee')}</span>
               <span className="font-semibold">
                 {metrics.estimatedFeeUsd !== null ? formatUsd(metrics.estimatedFeeUsd) : '—'}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[var(--text-muted)]">Net Profit</span>
+              <span className="text-[var(--text-muted)]">{t('pos.netProfit')}</span>
               <span className="font-semibold">
                 {metrics.netProfitUsd !== null ? formatUsd(metrics.netProfitUsd, true) : '—'}
               </span>
             </div>
             <div className="flex justify-between col-span-2 border-t border-[var(--border-subtle)] pt-1">
-              <span className="text-[var(--text-muted)]">Net Loss at SL (incl. fees)</span>
+              <span className="text-[var(--text-muted)]">{t('pos.netLossAtSl')}</span>
               <span className="font-semibold">
                 {metrics.netLossUsd !== null ? formatUsd(-metrics.netLossUsd, true) : '—'}
               </span>
@@ -320,13 +326,13 @@ export function PositionSettingsModal({
           <button
             id="btn-position-save-exit"
             type="button"
-            title="Save & Exit"
-            aria-label="Save & Exit"
+            title={t('common.saveAndExit')}
+            aria-label={t('common.saveAndExit')}
             onClick={onSaveAndExit}
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-dark)] px-4 py-1.5 text-[12px] font-semibold text-white hover:bg-[var(--accent-dark-hover)]"
           >
             <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-            <span>Save &amp; Exit</span>
+            <span>{t('common.saveAndExit')}</span>
           </button>
         </div>
       </div>
