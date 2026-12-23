@@ -1,12 +1,16 @@
 import { ClipboardList } from 'lucide-react';
 import { TIMEFRAMES } from '../../services/bybit';
 import type { IndicatorSettings, TimeframeId } from '../../types/market';
+import type { PriceScaleModeId } from '../drawings/types';
 
 interface ChartToolbarProps {
   timeframe: TimeframeId;
   onTimeframeChange: (timeframe: TimeframeId) => void;
   indicators: IndicatorSettings;
   onToggleIndicator: (key: keyof IndicatorSettings) => void;
+  priceScaleMode: PriceScaleModeId;
+  onPriceScaleModeChange: (mode: PriceScaleModeId) => void;
+  isAutoScale: boolean;
   onAutoScale: () => void;
   isOrderPanelOpen: boolean;
   onToggleOrderPanel: () => void;
@@ -30,13 +34,16 @@ export function ChartToolbar({
   onTimeframeChange,
   indicators,
   onToggleIndicator,
+  priceScaleMode,
+  onPriceScaleModeChange,
+  isAutoScale,
   onAutoScale,
   isOrderPanelOpen,
   onToggleOrderPanel,
 }: ChartToolbarProps) {
   return (
-    <div className="no-scrollbar flex shrink-0 items-center justify-start gap-1.5 overflow-x-auto border-y border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1.5 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] whitespace-nowrap sm:flex-wrap sm:justify-between sm:gap-2 sm:overflow-visible">
-      <div className="flex shrink-0 items-center gap-1">
+    <div className="no-scrollbar flex shrink-0 items-center justify-start gap-1 overflow-x-auto border-y border-[var(--border-subtle)] bg-[var(--bg-chrome)] py-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] whitespace-nowrap sm:flex-wrap sm:justify-between sm:gap-2 sm:overflow-visible sm:py-1.5">
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
         <span className="mr-1 hidden text-[12px] text-[var(--text-muted)] sm:inline">
           Timeframe:
         </span>
@@ -49,7 +56,7 @@ export function ChartToolbar({
               type="button"
               aria-pressed={isActive}
               onClick={() => onTimeframeChange(tf.id)}
-              className={`min-h-[34px] min-w-[38px] shrink-0 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[12px] leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:min-w-0 sm:px-2 sm:py-1 ${
+              className={`min-h-[30px] min-w-[34px] shrink-0 rounded-[var(--radius-sm)] px-2 py-1 text-[12px] leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:min-w-0 sm:px-2 sm:py-1 ${
                 isActive
                   ? 'bg-[var(--accent-dark)] font-semibold text-white'
                   : 'font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -61,9 +68,9 @@ export function ChartToolbar({
         })}
       </div>
 
-      <span className="h-5 w-px shrink-0 bg-[var(--border-subtle)] sm:hidden" aria-hidden="true" />
+      <span className="h-4 w-px shrink-0 bg-[var(--border-subtle)] sm:hidden" aria-hidden="true" />
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:flex-wrap">
+      <div className="flex shrink-0 items-center gap-1 sm:flex-wrap sm:gap-1.5">
         <span className="mr-0.5 hidden text-[12px] text-[var(--text-muted)] sm:inline">
           Indicators:
         </span>
@@ -78,7 +85,7 @@ export function ChartToolbar({
               aria-pressed={isActive}
               onClick={() => onToggleIndicator(pill.key)}
               style={isActive ? { borderColor: pill.activeBorder } : undefined}
-              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-2.5 py-1.5 text-[12px] font-medium leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:py-1 ${
+              className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-2 py-1 text-[11px] font-medium leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:text-[12px] ${
                 isActive
                   ? 'bg-[#e5e7eb]/70 text-[var(--text-primary)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -96,21 +103,61 @@ export function ChartToolbar({
           );
         })}
 
-        <button
-          id="btn-autoscale"
-          type="button"
-          onClick={onAutoScale}
-          className="min-h-[34px] shrink-0 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium leading-none text-[var(--text-primary)] transition-transform active:scale-[0.97] hover:bg-black/5 sm:min-h-0 sm:px-2.5 sm:py-1"
+        <div
+          role="group"
+          aria-label="Price scale mode"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
         >
-          Auto
-        </button>
+          <button
+            id="btn-scale-log"
+            type="button"
+            title="Logarithmic price scale"
+            aria-pressed={priceScaleMode === 'log'}
+            onClick={() => onPriceScaleModeChange(priceScaleMode === 'log' ? 'normal' : 'log')}
+            className={`min-h-[26px] rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
+              priceScaleMode === 'log'
+                ? 'bg-[var(--accent-dark)] font-semibold text-white'
+                : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Log
+          </button>
+          <button
+            id="btn-scale-pct"
+            type="button"
+            title="Percentage price scale"
+            aria-pressed={priceScaleMode === 'percent'}
+            onClick={() => onPriceScaleModeChange(priceScaleMode === 'percent' ? 'normal' : 'percent')}
+            className={`min-h-[26px] rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
+              priceScaleMode === 'percent'
+                ? 'bg-[var(--accent-dark)] font-semibold text-white'
+                : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            %
+          </button>
+          <button
+            id="btn-autoscale"
+            type="button"
+            title="Auto-scale price axis and fit content"
+            aria-pressed={isAutoScale}
+            onClick={onAutoScale}
+            className={`min-h-[26px] rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-medium leading-none transition-colors sm:min-h-0 sm:px-2 sm:py-1 ${
+              isAutoScale
+                ? 'bg-[var(--accent-dark)] font-semibold text-white'
+                : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Auto
+          </button>
+        </div>
 
         <button
           id="btn-order-panel"
           type="button"
           aria-pressed={isOrderPanelOpen}
           onClick={onToggleOrderPanel}
-          className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-[12px] font-medium leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
+          className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-2.5 py-1 text-[11px] font-medium leading-none transition-transform active:scale-[0.97] sm:min-h-0 sm:text-[12px] ${
             isOrderPanelOpen
               ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-black/5'

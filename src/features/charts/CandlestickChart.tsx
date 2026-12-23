@@ -14,6 +14,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   TickMarkType,
   createChart,
   type IChartApi,
@@ -33,6 +34,7 @@ import type {
 import { formatVolume } from '../../utils/formatters';
 import { calculateEMA, calculateSMA, computePeriodStats } from '../../utils/indicators';
 import type { ChartOverlayBridge } from '../drawings/ChartOverlay';
+import type { PriceScaleModeId } from '../drawings/types';
 import { ChartLegend } from './ChartLegend';
 
 const SMA_PERIOD = 20;
@@ -45,14 +47,31 @@ const NORMAL_SCROLL = {
   mouseWheel: true,
   pressedMouseMove: true,
   horzTouchDrag: true,
-  vertTouchDrag: false,
+  vertTouchDrag: true,
 } as const;
 
 const NORMAL_SCALE = {
-  axisPressedMouseMove: true,
+  axisPressedMouseMove: {
+    time: true,
+    price: true,
+  },
+  axisDoubleClickReset: {
+    time: true,
+    price: true,
+  },
   mouseWheel: true,
   pinch: true,
 } as const;
+
+function toLightweightPriceScaleMode(mode: PriceScaleModeId): PriceScaleMode {
+  if (mode === 'log') {
+    return PriceScaleMode.Logarithmic;
+  }
+  if (mode === 'percent') {
+    return PriceScaleMode.Percentage;
+  }
+  return PriceScaleMode.Normal;
+}
 
 export interface CandlestickChartHandle {
   applyLiveCandle: (candle: Candle) => void;
@@ -66,7 +85,9 @@ interface CandlestickChartProps {
   candles: Candle[];
   datasetVersion: number;
   indicators: IndicatorSettings;
+  priceScaleMode: PriceScaleModeId;
   autoScaleSignal: number;
+  onAutoScaleChange?: (auto: boolean) => void;
   isLoading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -112,7 +133,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       candles,
       datasetVersion,
       indicators,
+      priceScaleMode,
       autoScaleSignal,
+      onAutoScaleChange,
       isLoading,
       error,
       onRetry,
@@ -139,6 +162,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const prevEmaRef = useRef<number | null>(null);
     const syncRafRef = useRef<number | null>(null);
     const onEmptyPlotTapRef = useRef(onEmptyPlotTap);
+    const onAutoScaleChangeRef = useRef(onAutoScaleChange);
+    const interactionLockedRef = useRef(interactionLocked);
     const emptyTapDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
     const axisDimsRef = useRef<AxisDimensions>({
       rightWidth: 68,
@@ -160,6 +185,15 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       totalHeight: 0,
     });
     const [viewportTick, setViewportTick] = useState(0);
+
+    const syncAutoScaleState = useCallback(() => {
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+      const auto = Boolean(chart.priceScale('right').options().autoScale);
+      onAutoScaleChangeRef.current?.(auto);
+    }, []);
 
     const syncAxisDimensions = useCallback(() => {
       const chart = chartRef.current;
@@ -186,6 +220,14 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       onEmptyPlotTapRef.current = onEmptyPlotTap;
     }, [onEmptyPlotTap]);
 
+    useEffect(() => {
+      onAutoScaleChangeRef.current = onAutoScaleChange;
+    }, [onAutoScaleChange]);
+
+    useEffect(() => {
+      interactionLockedRef.current = interactionLocked;
+    }, [interactionLocked]);
+
     const scheduleOverlaySync = useCallback(() => {
       if (syncRafRef.current !== null) {
         return;
@@ -193,9 +235,10 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       syncRafRef.current = window.requestAnimationFrame(() => {
         syncRafRef.current = null;
         syncAxisDimensions();
+        syncAutoScaleState();
         setViewportTick((t) => t + 1);
       });
-    }, [syncAxisDimensions]);
+    }, [syncAxisDimensions, syncAutoScaleState]);
 
     const getLatestSnapshot = (): LegendSnapshot => {
       const list = candlesRef.current;
@@ -254,17 +297,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             bottom: 0.16,
           },
         },
-        handleScroll: {
-          mouseWheel: true,
-          pressedMouseMove: true,
-          horzTouchDrag: true,
-          vertTouchDrag: false,
-        },
-        handleScale: {
-          axisPressedMouseMove: true,
-          mouseWheel: true,
-          pinch: true,
-        },
+        handleScroll: NORMAL_SCROLL,
+        handleScale: NORMAL_SCALE,
         timeScale: {
           borderColor: '#c5c9d0',
           timeVisible: true,
@@ -342,14 +376,51 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         scheduleOverlaySync();
       };
 
-      // Sync SVG overlay during vertical Y-axis dragging and wheel zooming as well.
+      // Sync SVG overlay during vertical Y-axis dragging (mouse & touch) and wheel zooming.
       const handlePointerDrag = (event: PointerEvent) => {
-        if (event.buttons > 0) {
+        if (event.buttons > 0 || event.pointerType === 'touch') {
           scheduleOverlaySync();
         }
       };
-      const handleWheel = () => {
+      const handleTouchMove = () => {
         scheduleOverlaySync();
+      };
+      const handleWheel = (event: WheelEvent) => {
+        if (!interactionLockedRef.current) {
+          const rect = container.getBoundingClientRect();
+          const localX = event.clientX - rect.left;
+          const localY = event.clientY - rect.top;
+          const dims = axisDimsRef.current;
+          const plotW = Math.max(0, dims.totalWidth - dims.rightWidth);
+          const plotH = Math.max(0, dims.totalHeight - dims.bottomHeight);
+          if (localX > plotW && localY >= 0 && localY < plotH) {
+            const ps = chart.priceScale('right');
+            const range = ps.getVisibleRange();
+            if (range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.to > range.from) {
+              event.preventDefault();
+              event.stopPropagation();
+              const center = (range.from + range.to) / 2;
+              const half = (range.to - range.from) / 2;
+              const factor = event.deltaY > 0 ? 1.12 : 1 / 1.12;
+              const nextHalf = Math.max(1e-8, half * factor);
+              ps.setAutoScale(false);
+              ps.setVisibleRange({
+                from: center - nextHalf,
+                to: center + nextHalf,
+              });
+              syncAutoScaleState();
+              scheduleOverlaySync();
+              return;
+            }
+          }
+        }
+        scheduleOverlaySync();
+      };
+      const handleDblClick = () => {
+        window.requestAnimationFrame(() => {
+          syncAutoScaleState();
+          scheduleOverlaySync();
+        });
       };
 
       const handleContainerPointerDown = (event: PointerEvent) => {
@@ -366,6 +437,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       };
 
       const handleContainerPointerUp = (event: PointerEvent) => {
+        syncAutoScaleState();
         scheduleOverlaySync();
         const down = emptyTapDownRef.current;
         emptyTapDownRef.current = null;
@@ -397,7 +469,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       container.addEventListener('pointermove', handlePointerDrag);
       container.addEventListener('pointerup', handleContainerPointerUp);
       container.addEventListener('pointercancel', handleContainerPointerCancel);
-      container.addEventListener('wheel', handleWheel, { passive: true });
+      container.addEventListener('touchmove', handleTouchMove, { passive: true });
+      container.addEventListener('wheel', handleWheel, { passive: false });
+      container.addEventListener('dblclick', handleDblClick);
 
       const resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -432,7 +506,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         container.removeEventListener('pointermove', handlePointerDrag);
         container.removeEventListener('pointerup', handleContainerPointerUp);
         container.removeEventListener('pointercancel', handleContainerPointerCancel);
+        container.removeEventListener('touchmove', handleTouchMove);
         container.removeEventListener('wheel', handleWheel);
+        container.removeEventListener('dblclick', handleDblClick);
         priceLineRef.current = null;
         chart.remove();
         chartRef.current = null;
@@ -441,7 +517,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         smaSeriesRef.current = null;
         emaSeriesRef.current = null;
       };
-    }, [scheduleOverlaySync]);
+    }, [scheduleOverlaySync, syncAutoScaleState]);
 
     // Temporarily lock chart pan/zoom while drawing, picking an order price, or dragging handles.
     useEffect(() => {
@@ -619,6 +695,18 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       volumeSeriesRef.current?.applyOptions({ visible: indicators.volume });
     }, [indicators]);
 
+    // Apply Normal / Logarithmic / Percentage right price scale mode.
+    useEffect(() => {
+      const chart = chartRef.current;
+      if (!chart) {
+        return;
+      }
+      chart.priceScale('right').applyOptions({
+        mode: toLightweightPriceScaleMode(priceScaleMode),
+      });
+      scheduleOverlaySync();
+    }, [priceScaleMode, scheduleOverlaySync]);
+
     // Re-enable auto-scaling and fit visible bars on user demand ("Auto").
     useEffect(() => {
       if (autoScaleSignal === 0) {
@@ -630,8 +718,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       }
       chart.priceScale('right').applyOptions({ autoScale: true });
       chart.timeScale().fitContent();
+      syncAutoScaleState();
       scheduleOverlaySync();
-    }, [autoScaleSignal, scheduleOverlaySync]);
+    }, [autoScaleSignal, syncAutoScaleState, scheduleOverlaySync]);
 
     // Expose imperative WS tick handler so updates never re-render the full candle array.
     useImperativeHandle(ref, () => ({

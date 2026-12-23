@@ -17,6 +17,7 @@ import {
   type DrawingPoint,
   type DrawingToolId,
   type FibSettings,
+  type MagnetMode,
   type ParallelChannelDrawing,
   type PositionDrawing,
   type PricePickRequest,
@@ -24,6 +25,7 @@ import {
 } from './types';
 import {
   clipRaySegmentToBounds,
+  constrainAngle45,
   coordinateToPoint,
   countBarsBetween,
   extendRayToBounds,
@@ -62,7 +64,7 @@ interface ChartOverlayProps {
   drawings: DrawingObject[];
   activeTool: DrawingToolId;
   selectedId: string | null;
-  magnetEnabled: boolean;
+  magnetMode: MagnetMode;
   hideAll: boolean;
   lockAll: boolean;
   fibTemplate: FibSettings;
@@ -86,6 +88,10 @@ interface ChartOverlayProps {
 type DragMode =
   | { kind: 'point'; drawingId: string; pointIndex: number }
   | { kind: 'move'; drawingId: string; startPoint: DrawingPoint; original: DrawingObject }
+  | { kind: 'fib_left'; drawingId: string }
+  | { kind: 'fib_right'; drawingId: string }
+  | { kind: 'fib_top'; drawingId: string }
+  | { kind: 'fib_bottom'; drawingId: string }
   | { kind: 'pos_entry'; drawingId: string }
   | { kind: 'pos_sl'; drawingId: string }
   | { kind: 'pos_tp'; drawingId: string }
@@ -163,7 +169,7 @@ export function ChartOverlay({
   drawings,
   activeTool,
   selectedId,
-  magnetEnabled,
+  magnetMode,
   hideAll,
   lockAll,
   fibTemplate,
@@ -205,6 +211,10 @@ export function ChartOverlay({
   const lastTapRef = useRef<{ drawingId: string; time: number } | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const drawingsRef = useRef<DrawingObject[]>(drawings);
+  useEffect(() => {
+    drawingsRef.current = drawings;
+  }, [drawings]);
 
   const baseAsset = extractBaseAsset(symbol);
   const isDrawingMode = activeTool !== 'cursor' || pricePick !== null;
@@ -465,42 +475,85 @@ export function ChartOverlay({
     onFinishTool();
   };
 
-  // Global window pointer handlers for object/handle dragging (always cleans up drag lock).
+  const coordApiRef = useRef<ChartCoordApi | null>(coordApi);
+  const magnetModeRef = useRef<MagnetMode>(magnetMode);
+  const candlesRef = useRef<Candle[]>(candles);
+  const onUpdateDrawingRef = useRef(onUpdateDrawing);
+  const onCommitHistorySnapshotRef = useRef(onCommitHistorySnapshot);
+  const onDragStateChangeRef = useRef(onDragStateChange);
+
+  useEffect(() => {
+    coordApiRef.current = coordApi;
+  }, [coordApi]);
+  useEffect(() => {
+    magnetModeRef.current = magnetMode;
+  }, [magnetMode]);
+  useEffect(() => {
+    candlesRef.current = candles;
+  }, [candles]);
+  useEffect(() => {
+    onUpdateDrawingRef.current = onUpdateDrawing;
+  }, [onUpdateDrawing]);
+  useEffect(() => {
+    onCommitHistorySnapshotRef.current = onCommitHistorySnapshot;
+  }, [onCommitHistorySnapshot]);
+  useEffect(() => {
+    onDragStateChangeRef.current = onDragStateChange;
+  }, [onDragStateChange]);
+
+  // Global window pointer handlers for object/handle dragging (mounted once so re-renders never cancel active drags).
   useEffect(() => {
     const finishDrag = () => {
       if (dragRef.current) {
         if (dragDidMoveRef.current && dragSnapshotRef.current) {
-          onCommitHistorySnapshot(dragSnapshotRef.current);
+          onCommitHistorySnapshotRef.current(dragSnapshotRef.current);
         }
         dragRef.current = null;
         dragPointerIdRef.current = null;
         dragSnapshotRef.current = null;
         dragDidMoveRef.current = false;
         setSnapCoord(null);
-        onDragStateChange(false);
+        onDragStateChangeRef.current(false);
       }
     };
 
     const handleWindowMove = (e: PointerEvent) => {
       const drag = dragRef.current;
       const el = overlayRef.current;
-      if (!drag || !el || !coordApi) {
+      const api = coordApiRef.current;
+      if (!drag || !el || !api) {
         return;
       }
       if (dragPointerIdRef.current !== null && e.pointerId !== dragPointerIdRef.current) {
         return;
       }
       const rect = el.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
+      let x = e.clientX - rect.left;
+      let y = e.clientY - rect.top;
+
+      // Shift constrains Trend Line / Ray angle to 45° increments relative to the fixed endpoint.
+      if (e.shiftKey && drag.kind === 'point') {
+        const currentObj = drawingsRef.current.find((d) => d.id === drag.drawingId);
+        if (currentObj && (currentObj.type === 'trendline' || currentObj.type === 'ray')) {
+          const otherIdx = drag.pointIndex === 0 ? 1 : 0;
+          const anchorScreen = pointToCoordinate(currentObj.points[otherIdx], api);
+          if (anchorScreen) {
+            const snapped = constrainAngle45(anchorScreen, { x, y });
+            x = snapped.x;
+            y = snapped.y;
+          }
+        }
+      }
+
+      const conv = coordinateToPoint(x, y, api, magnetModeRef.current);
       if (!conv) return;
 
       dragDidMoveRef.current = true;
       setSnapCoord(conv.snappedCoord ?? null);
       const pt = conv.point;
+      const currentCandles = candlesRef.current;
 
-      onUpdateDrawing(
+      onUpdateDrawingRef.current(
         drag.drawingId,
         (obj) => {
           if (drag.kind === 'point') {
@@ -530,6 +583,40 @@ export function ChartOverlay({
               } as DrawingObject;
             }
           }
+          if (obj.type === 'fibonacci') {
+            if (drag.kind === 'fib_left') {
+              const idx = obj.points[0].time <= obj.points[1].time ? 0 : 1;
+              const nextPts: [DrawingPoint, DrawingPoint] = [obj.points[0], obj.points[1]];
+              nextPts[idx] = { ...nextPts[idx], time: pt.time };
+              return {
+                ...obj,
+                points: nextPts,
+                fib: { ...obj.fib, extendLeft: false },
+              };
+            }
+            if (drag.kind === 'fib_right') {
+              const idx = obj.points[0].time >= obj.points[1].time ? 0 : 1;
+              const nextPts: [DrawingPoint, DrawingPoint] = [obj.points[0], obj.points[1]];
+              nextPts[idx] = { ...nextPts[idx], time: pt.time };
+              return {
+                ...obj,
+                points: nextPts,
+                fib: { ...obj.fib, extendRight: false },
+              };
+            }
+            if (drag.kind === 'fib_top') {
+              const idx = obj.points[0].price >= obj.points[1].price ? 0 : 1;
+              const nextPts: [DrawingPoint, DrawingPoint] = [obj.points[0], obj.points[1]];
+              nextPts[idx] = { ...nextPts[idx], price: pt.price };
+              return { ...obj, points: nextPts };
+            }
+            if (drag.kind === 'fib_bottom') {
+              const idx = obj.points[0].price <= obj.points[1].price ? 0 : 1;
+              const nextPts: [DrawingPoint, DrawingPoint] = [obj.points[0], obj.points[1]];
+              nextPts[idx] = { ...nextPts[idx], price: pt.price };
+              return { ...obj, points: nextPts };
+            }
+          }
           if (obj.type === 'long_position' || obj.type === 'short_position') {
             if (drag.kind === 'pos_entry') {
               const diff = pt.price - obj.entryPrice;
@@ -545,13 +632,13 @@ export function ChartOverlay({
             if (drag.kind === 'pos_left') {
               return {
                 ...obj,
-                startTime: Math.min(pt.time, obj.endTime - inferBarIntervalSeconds(candles)),
+                startTime: Math.min(pt.time, obj.endTime - inferBarIntervalSeconds(currentCandles)),
               };
             }
             if (drag.kind === 'pos_right') {
               return {
                 ...obj,
-                endTime: Math.max(pt.time, obj.startTime + inferBarIntervalSeconds(candles)),
+                endTime: Math.max(pt.time, obj.startTime + inferBarIntervalSeconds(currentCandles)),
               };
             }
             if (drag.kind === 'pos_move') {
@@ -597,10 +684,10 @@ export function ChartOverlay({
       if (dragRef.current) {
         dragRef.current = null;
         dragPointerIdRef.current = null;
-        onDragStateChange(false);
+        onDragStateChangeRef.current(false);
       }
     };
-  }, [coordApi, magnetEnabled, candles, onUpdateDrawing, onCommitHistorySnapshot, onDragStateChange]);
+  }, []);
 
   const startDrag = (mode: DragMode, e: ReactPointerEvent, obj: DrawingObject) => {
     if (isDrawingMode) {
@@ -649,9 +736,23 @@ export function ChartOverlay({
   const getLocalPoint = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!coordApi) return null;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const conv = coordinateToPoint(x, y, coordApi, magnetEnabled);
+    let x = e.clientX - rect.left;
+    let y = e.clientY - rect.top;
+
+    if (
+      e.shiftKey &&
+      (activeTool === 'trendline' || activeTool === 'ray') &&
+      draftPoints.length === 1
+    ) {
+      const anchorScreen = pointToCoordinate(draftPoints[0], coordApi);
+      if (anchorScreen) {
+        const snapped = constrainAngle45(anchorScreen, { x, y });
+        x = snapped.x;
+        y = snapped.y;
+      }
+    }
+
+    const conv = coordinateToPoint(x, y, coordApi, magnetMode);
     if (!conv) return null;
     return { x, y, ...conv };
   };
@@ -952,7 +1053,7 @@ export function ChartOverlay({
   const getStartPointFromEvent = (e: ReactPointerEvent, fallback: DrawingPoint): DrawingPoint => {
     const rect = overlayRef.current?.getBoundingClientRect();
     if (!rect) return fallback;
-    return coordinateToPoint(e.clientX - rect.left, e.clientY - rect.top, coordApi, false)?.point ?? fallback;
+    return coordinateToPoint(e.clientX - rect.left, e.clientY - rect.top, coordApi, 'off')?.point ?? fallback;
   };
 
   const renderDrawing = (d: DrawingObject) => {
@@ -1343,16 +1444,73 @@ export function ChartOverlay({
             );
           })}
 
-          {isSelected && !isLocked && (
-            <>
-              {renderHandle(p1.x, p1.y, 'h1', (e) =>
-                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
-              )}
-              {renderHandle(p2.x, p2.y, 'h2', (e) =>
-                startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
-              )}
-            </>
-          )}
+          {isSelected && !isLocked && (() => {
+            const minY = Math.min(p1.y, p2.y);
+            const maxY = Math.max(p1.y, p2.y);
+            const bandHeight = Math.max(24, maxY - minY);
+            const leftHandleX = Math.max(8, Math.min(plotWidth - 8, xStart));
+            const rightHandleX = Math.max(8, Math.min(plotWidth - 8, xEnd));
+            const midX = Math.max(16, Math.min(plotWidth - 16, (leftHandleX + rightHandleX) / 2));
+            const midY = (minY + maxY) / 2;
+            return (
+              <>
+                <rect
+                  x={leftHandleX - 8}
+                  y={minY}
+                  width={16}
+                  height={bandHeight}
+                  fill="transparent"
+                  data-drawing-interactive="true"
+                  style={{ pointerEvents: 'auto', cursor: 'ew-resize', touchAction: 'none' }}
+                  onPointerDown={(e) => startDrag({ kind: 'fib_left', drawingId: d.id }, e, d)}
+                />
+                <rect
+                  x={rightHandleX - 8}
+                  y={minY}
+                  width={16}
+                  height={bandHeight}
+                  fill="transparent"
+                  data-drawing-interactive="true"
+                  style={{ pointerEvents: 'auto', cursor: 'ew-resize', touchAction: 'none' }}
+                  onPointerDown={(e) => startDrag({ kind: 'fib_right', drawingId: d.id }, e, d)}
+                />
+                {renderHandle(p1.x, p1.y, 'h1', (e) =>
+                  startDrag({ kind: 'point', drawingId: d.id, pointIndex: 0 }, e, d),
+                )}
+                {renderHandle(p2.x, p2.y, 'h2', (e) =>
+                  startDrag({ kind: 'point', drawingId: d.id, pointIndex: 1 }, e, d),
+                )}
+                {renderHandle(
+                  leftHandleX,
+                  midY,
+                  'h_fib_left',
+                  (e) => startDrag({ kind: 'fib_left', drawingId: d.id }, e, d),
+                  'ew-resize',
+                )}
+                {renderHandle(
+                  rightHandleX,
+                  midY,
+                  'h_fib_right',
+                  (e) => startDrag({ kind: 'fib_right', drawingId: d.id }, e, d),
+                  'ew-resize',
+                )}
+                {renderHandle(
+                  midX,
+                  minY,
+                  'h_fib_top',
+                  (e) => startDrag({ kind: 'fib_top', drawingId: d.id }, e, d),
+                  'ns-resize',
+                )}
+                {renderHandle(
+                  midX,
+                  maxY,
+                  'h_fib_bottom',
+                  (e) => startDrag({ kind: 'fib_bottom', drawingId: d.id }, e, d),
+                  'ns-resize',
+                )}
+              </>
+            );
+          })()}
         </g>
       );
     }

@@ -27,6 +27,8 @@ export type FibLabelAlign = 'left' | 'center' | 'right';
 export type OrderType = 'limit' | 'stop' | 'market';
 export type PositionSide = 'long' | 'short';
 export type RiskMode = 'percent' | 'usd';
+export type MagnetMode = 'off' | 'weak' | 'strong';
+export type PriceScaleModeId = 'normal' | 'log' | 'percent';
 
 export interface DrawingPoint {
   /** Unix timestamp in seconds (supports extrapolated timestamps past last candle). */
@@ -240,7 +242,7 @@ export function createDefaultFibSettings(): FibSettings {
     monochrome: true,
     reversed: false,
     extendLeft: false,
-    extendRight: true,
+    extendRight: false,
     fillOpacity: 0.08,
     lineWidth: 1,
     lineStyle: 'solid',

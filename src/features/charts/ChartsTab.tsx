@@ -19,6 +19,7 @@ import { ChartOverlay, type ChartOverlayBridge } from '../drawings/ChartOverlay'
 import { DrawingToolbar } from '../drawings/DrawingToolbar';
 import { FibSettingsModal } from '../drawings/FibSettingsModal';
 import { ObjectFloatingToolbar } from '../drawings/ObjectFloatingToolbar';
+import { ObjectTreePanel } from '../drawings/ObjectTreePanel';
 import { OrdersPanel } from '../drawings/OrdersPanel';
 import { PositionSettingsModal } from '../drawings/PositionSettingsModal';
 import { useDrawingsStore } from '../drawings/store';
@@ -28,6 +29,7 @@ import {
   type GraphicalOrderDrawing,
   type PositionDrawing,
   type PricePickRequest,
+  type PriceScaleModeId,
 } from '../drawings/types';
 import { inferBarIntervalSeconds } from '../drawings/utils/geometry';
 import { CandlestickChart, type CandlestickChartHandle } from './CandlestickChart';
@@ -73,7 +75,10 @@ export function ChartsTab({
   const [livePrice, setLivePrice] = useState<number | null>(null);
   const [changePercent, setChangePercent] = useState<number | null>(null);
   const [autoScaleSignal, setAutoScaleSignal] = useState(0);
+  const [priceScaleMode, setPriceScaleMode] = useState<PriceScaleModeId>('normal');
+  const [isAutoScale, setIsAutoScale] = useState(true);
   const [isOrderPanelOpen, setIsOrderPanelOpen] = useState(false);
+  const [isObjectTreeOpen, setIsObjectTreeOpen] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
   const [settingsModalId, setSettingsModalId] = useState<string | null>(null);
@@ -92,6 +97,7 @@ export function ChartsTab({
   }, []);
 
   const handleAutoScale = useCallback(() => {
+    setIsAutoScale(true);
     setAutoScaleSignal((prev) => prev + 1);
   }, []);
 
@@ -100,7 +106,9 @@ export function ChartsTab({
   }, []);
 
   const handleFinishTool = useCallback(() => {
-    store.setActiveTool('cursor');
+    if (!store.stayInDrawingMode) {
+      store.setActiveTool('cursor');
+    }
   }, [store]);
 
   const handleCancelMode = useCallback(() => {
@@ -162,7 +170,7 @@ export function ChartsTab({
     return () => document.removeEventListener('pointerdown', handleDocPointerDown, true);
   }, [store.activeTool, pricePick, settingsModalId, handleCancelMode]);
 
-  // Global keyboard shortcuts: Esc, Delete/Backspace, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Ctrl+Y.
+  // Global keyboard shortcuts: Esc, Delete/Backspace, Ctrl/Cmd+Z/Y, and TradingView Alt shortcuts.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -189,6 +197,41 @@ export function ChartsTab({
 
       if (isEditable) {
         return;
+      }
+
+      if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        const key = event.key.toLowerCase();
+        const shortcutMap: Record<string, () => void> = {
+          t: () => {
+            setPricePick(null);
+            store.setActiveTool('trendline');
+          },
+          h: () => {
+            setPricePick(null);
+            store.setActiveTool('horizontal_line');
+          },
+          v: () => {
+            setPricePick(null);
+            store.setActiveTool('vertical_line');
+          },
+          f: () => {
+            setPricePick(null);
+            store.setActiveTool('fibonacci');
+          },
+          r: () => {
+            setPricePick(null);
+            store.setActiveTool('rectangle');
+          },
+          m: () => {
+            store.cycleMagnetMode();
+          },
+        };
+        const action = shortcutMap[key];
+        if (action) {
+          event.preventDefault();
+          action();
+          return;
+        }
       }
 
       const isMod = event.metaKey || event.ctrlKey;
@@ -365,7 +408,7 @@ export function ChartsTab({
           drawings={store.drawings}
           activeTool={store.activeTool}
           selectedId={store.selectedId}
-          magnetEnabled={store.magnetEnabled}
+          magnetMode={store.magnetMode}
           hideAll={store.hideAll}
           lockAll={store.lockAll}
           fibTemplate={store.fibTemplate}
@@ -381,26 +424,37 @@ export function ChartsTab({
           onOpenSettings={openSettingsModal}
           onDragStateChange={setIsDraggingDrawing}
         />
-        {store.selectedDrawing && !store.hideAll && (
-          <ObjectFloatingToolbar
-            drawing={store.selectedDrawing}
-            onUpdate={(updater) => store.updateDrawing(store.selectedDrawing!.id, updater)}
-            onOpenSettings={() => openSettingsModal(store.selectedDrawing!.id)}
-            onDuplicate={() =>
-              store.duplicateDrawing(
-                store.selectedDrawing!.id,
-                (livePrice ?? 0) * 0.005,
-                barIntervalSec * 3,
-              )
-            }
-            onDelete={() => store.removeDrawing(store.selectedDrawing!.id)}
-            onSaveAndExit={() => {
-              store.setSelectedId(null);
-              store.setActiveTool('cursor');
-              setPricePick(null);
-            }}
-          />
-        )}
+        {store.selectedDrawing &&
+          !store.hideAll &&
+          store.activeTool === 'cursor' &&
+          pricePick === null && (
+            <div
+              style={{
+                width: `${bridge.plotWidth}px`,
+                height: `${bridge.plotHeight}px`,
+              }}
+              className="pointer-events-none absolute top-0 left-0 z-30 overflow-hidden"
+            >
+              <ObjectFloatingToolbar
+                drawing={store.selectedDrawing}
+                onUpdate={(updater) => store.updateDrawing(store.selectedDrawing!.id, updater)}
+                onOpenSettings={() => openSettingsModal(store.selectedDrawing!.id)}
+                onDuplicate={() =>
+                  store.duplicateDrawing(
+                    store.selectedDrawing!.id,
+                    (livePrice ?? 0) * 0.005,
+                    barIntervalSec * 3,
+                  )
+                }
+                onDelete={() => store.removeDrawing(store.selectedDrawing!.id)}
+                onSaveAndExit={() => {
+                  store.setSelectedId(null);
+                  store.setActiveTool('cursor');
+                  setPricePick(null);
+                }}
+              />
+            </div>
+          )}
       </>
     ),
     [
@@ -437,11 +491,17 @@ export function ChartsTab({
         onTimeframeChange={onTimeframeChange}
         indicators={indicators}
         onToggleIndicator={onToggleIndicator}
+        priceScaleMode={priceScaleMode}
+        onPriceScaleModeChange={setPriceScaleMode}
+        isAutoScale={isAutoScale}
         onAutoScale={handleAutoScale}
         isOrderPanelOpen={isOrderPanelOpen}
         onToggleOrderPanel={() => {
           const nextOpen = !isOrderPanelOpen;
           setPricePick(null);
+          if (nextOpen) {
+            setIsObjectTreeOpen(false);
+          }
           if (!nextOpen || pricePick !== null || store.activeTool === 'quick_order') {
             store.setActiveTool('cursor');
           }
@@ -456,8 +516,19 @@ export function ChartsTab({
             setPricePick(null);
             store.setActiveTool(tool);
           }}
-          magnetEnabled={store.magnetEnabled}
-          onToggleMagnet={() => store.setMagnetEnabled((prev) => !prev)}
+          magnetMode={store.magnetMode}
+          onCycleMagnet={store.cycleMagnetMode}
+          stayInDrawingMode={store.stayInDrawingMode}
+          onToggleStayInDrawingMode={() => store.setStayInDrawingMode((prev) => !prev)}
+          isObjectTreeOpen={isObjectTreeOpen}
+          onToggleObjectTree={() => {
+            const nextOpen = !isObjectTreeOpen;
+            if (nextOpen) {
+              setPricePick(null);
+              setIsOrderPanelOpen(false);
+            }
+            setIsObjectTreeOpen(nextOpen);
+          }}
           hideAll={store.hideAll}
           onToggleHideAll={() => store.setHideAll((prev) => !prev)}
           lockAll={store.lockAll}
@@ -483,7 +554,9 @@ export function ChartsTab({
           candles={candles}
           datasetVersion={datasetVersion}
           indicators={indicators}
+          priceScaleMode={priceScaleMode}
           autoScaleSignal={autoScaleSignal}
+          onAutoScaleChange={setIsAutoScale}
           isLoading={isLoading}
           error={error}
           interactionLocked={interactionLocked}
@@ -527,6 +600,34 @@ export function ChartsTab({
               }
               setIsOrderPanelOpen(false);
             }}
+          />
+        )}
+
+        {isObjectTreeOpen && (
+          <ObjectTreePanel
+            symbol={symbol}
+            precision={precision}
+            drawings={store.drawings}
+            selectedId={store.selectedId}
+            hideAll={store.hideAll}
+            lockAll={store.lockAll}
+            canUndo={store.canUndo}
+            canRedo={store.canRedo}
+            onSelect={(id) => store.setSelectedId(id)}
+            onToggleVisibility={(id) =>
+              store.updateDrawing(id, (obj) => ({ ...obj, visible: !obj.visible }))
+            }
+            onToggleLock={(id) =>
+              store.updateDrawing(id, (obj) => ({ ...obj, locked: !obj.locked }))
+            }
+            onOpenSettings={openSettingsModal}
+            onDelete={(id) => store.removeDrawing(id)}
+            onToggleHideAll={() => store.setHideAll((prev) => !prev)}
+            onToggleLockAll={() => store.setLockAll((prev) => !prev)}
+            onUndo={store.undo}
+            onRedo={store.redo}
+            onClearAll={store.clearAll}
+            onClose={() => setIsObjectTreeOpen(false)}
           />
         )}
       </div>

@@ -73,8 +73,8 @@ export function Header({
 
   return (
     <>
-      <header className="shrink-0 bg-[var(--bg-chrome)] pt-[max(8px,env(safe-area-inset-top))] pr-[max(12px,env(safe-area-inset-right))] pb-1.5 pl-[max(12px,env(safe-area-inset-left))]">
-        <div className="flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">
+      <header className="shrink-0 bg-[var(--bg-chrome)] pt-[max(6px,env(safe-area-inset-top))] pr-[max(12px,env(safe-area-inset-right))] pb-1 pl-[max(12px,env(safe-area-inset-left))] sm:pt-[max(8px,env(safe-area-inset-top))] sm:pb-1.5">
+        <div className="flex flex-col gap-1 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">
           <div className="flex items-center justify-between gap-2.5 lg:justify-start">
             <div className="flex items-center gap-2">
               <span
@@ -125,7 +125,7 @@ export function Header({
           </div>
 
           {activeTab === 'charts' && (
-            <div className="no-scrollbar -mx-3 flex items-center gap-1.5 overflow-x-auto px-3 pb-0.5 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-x-2 lg:gap-y-1.5">
+            <div className="no-scrollbar -mx-3 flex items-center gap-1 overflow-x-auto px-3 pb-0.5 sm:gap-1.5 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0 lg:gap-x-2 lg:gap-y-1.5">
               <span
                 className="hidden h-4 w-px bg-[var(--border-subtle)] lg:inline-block"
                 aria-hidden="true"
@@ -141,7 +141,7 @@ export function Header({
                   type="button"
                   aria-pressed={marketType === 'linear'}
                   onClick={() => onMarketTypeChange('linear')}
-                  className={`min-h-[34px] rounded-[var(--radius-sm)] px-3 py-1.5 text-[12px] font-medium leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
+                  className={`min-h-[30px] rounded-[var(--radius-sm)] px-2.5 py-1 text-[12px] font-medium leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
                     marketType === 'linear'
                       ? 'bg-[var(--accent-dark)] text-white'
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -154,7 +154,7 @@ export function Header({
                   type="button"
                   aria-pressed={marketType === 'spot'}
                   onClick={() => onMarketTypeChange('spot')}
-                  className={`min-h-[34px] rounded-[var(--radius-sm)] px-3 py-1.5 text-[12px] font-medium leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
+                  className={`min-h-[30px] rounded-[var(--radius-sm)] px-2.5 py-1 text-[12px] font-medium leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
                     marketType === 'spot'
                       ? 'bg-[var(--accent-dark)] text-white'
                       : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'
@@ -170,7 +170,7 @@ export function Header({
                 aria-haspopup="dialog"
                 aria-expanded={isTickerSheetOpen}
                 onClick={() => setIsTickerSheetOpen(true)}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium leading-none whitespace-nowrap text-[var(--text-primary)] transition-transform active:scale-[0.97] sm:hidden"
+                className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] font-medium leading-none whitespace-nowrap text-[var(--text-primary)] transition-transform active:scale-[0.97] sm:hidden"
               >
                 <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 <span>Ticker</span>
@@ -190,7 +190,7 @@ export function Header({
                       type="button"
                       aria-pressed={isSelected}
                       onClick={() => onSymbolChange(pair)}
-                      className={`min-h-[34px] shrink-0 rounded-[var(--radius-sm)] px-3 py-1.5 text-[12px] leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
+                      className={`min-h-[30px] shrink-0 rounded-[var(--radius-sm)] px-2.5 py-1 text-[12px] leading-none whitespace-nowrap transition-transform active:scale-[0.97] sm:min-h-0 sm:px-2.5 sm:py-1 ${
                         isSelected
                           ? 'bg-[var(--accent-dark)] font-semibold text-white'
                           : 'font-medium text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]'

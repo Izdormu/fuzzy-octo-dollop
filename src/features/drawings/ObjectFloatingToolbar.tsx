@@ -31,14 +31,24 @@ export function ObjectFloatingToolbar({
   onSaveAndExit,
 }: ObjectFloatingToolbarProps) {
   const supportsMonochrome = drawing.type === 'fibonacci' || isPositionOrOrder(drawing);
-  const supportsExtend = drawing.type === 'trendline' || drawing.type === 'ray';
-  const isExtLeft = supportsExtend ? Boolean(drawing.extendLeft) : false;
-  const isExtRight =
-    drawing.type === 'ray'
-      ? (drawing.extendRight ?? true)
-      : drawing.type === 'trendline'
-        ? Boolean(drawing.extendRight)
+  const supportsExtend =
+    drawing.type === 'trendline' || drawing.type === 'ray' || drawing.type === 'fibonacci';
+  const isExtLeft =
+    drawing.type === 'fibonacci'
+      ? Boolean(drawing.fib.extendLeft)
+      : drawing.type === 'trendline' || drawing.type === 'ray'
+        ? Boolean(drawing.extendLeft)
         : false;
+  const isExtRight =
+    drawing.type === 'fibonacci'
+      ? Boolean(drawing.fib.extendRight)
+      : drawing.type === 'ray'
+        ? (drawing.extendRight ?? true)
+        : drawing.type === 'trendline'
+          ? Boolean(drawing.extendRight)
+          : false;
+  const isFib = drawing.type === 'fibonacci';
+  const isFibReversed = isFib ? Boolean(drawing.fib.reversed) : false;
 
   const isMono =
     drawing.type === 'fibonacci'
@@ -60,7 +70,7 @@ export function ObjectFloatingToolbar({
       data-drawing-keep-active="true"
       aria-label="Selected drawing options"
       onPointerDown={(e) => e.stopPropagation()}
-      className="no-scrollbar absolute top-2.5 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-1 shadow-md backdrop-blur-sm"
+      className="no-scrollbar pointer-events-auto absolute bottom-2 left-1/2 z-30 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-1 shadow-md backdrop-blur-sm"
     >
       {/* Color swatches */}
       {!isPositionOrOrder(drawing) && (
@@ -178,7 +188,7 @@ export function ObjectFloatingToolbar({
         </div>
       )}
 
-      {/* Extend Left / Right toggles for Trend Lines & Rays */}
+      {/* Extend Left / Right toggles for Trend Lines, Rays, and Fibonacci */}
       {supportsExtend && (
         <div className="flex shrink-0 items-center gap-0.5 border-r border-[var(--border-subtle)] pr-1">
           <button
@@ -187,11 +197,15 @@ export function ObjectFloatingToolbar({
             title="Extend Left"
             aria-pressed={isExtLeft}
             onClick={() =>
-              onUpdate((obj) =>
-                obj.type === 'trendline' || obj.type === 'ray'
-                  ? { ...obj, extendLeft: !Boolean(obj.extendLeft) }
-                  : obj,
-              )
+              onUpdate((obj) => {
+                if (obj.type === 'fibonacci') {
+                  return { ...obj, fib: { ...obj.fib, extendLeft: !obj.fib.extendLeft } };
+                }
+                if (obj.type === 'trendline' || obj.type === 'ray') {
+                  return { ...obj, extendLeft: !Boolean(obj.extendLeft) };
+                }
+                return obj;
+              })
             }
             className={`rounded border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
               isExtLeft
@@ -208,6 +222,9 @@ export function ObjectFloatingToolbar({
             aria-pressed={isExtRight}
             onClick={() =>
               onUpdate((obj) => {
+                if (obj.type === 'fibonacci') {
+                  return { ...obj, fib: { ...obj.fib, extendRight: !obj.fib.extendRight } };
+                }
                 if (obj.type === 'trendline') {
                   return { ...obj, extendRight: !Boolean(obj.extendRight) };
                 }
@@ -225,6 +242,28 @@ export function ObjectFloatingToolbar({
           >
             Ext R
           </button>
+          {isFib && (
+            <button
+              id="btn-fib-reverse"
+              type="button"
+              title="Reverse Fibonacci levels (swap 0 and 1)"
+              aria-pressed={isFibReversed}
+              onClick={() =>
+                onUpdate((obj) =>
+                  obj.type === 'fibonacci'
+                    ? { ...obj, fib: { ...obj.fib, reversed: !obj.fib.reversed } }
+                    : obj,
+                )
+              }
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                isFibReversed
+                  ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)] text-white'
+                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5'
+              }`}
+            >
+              Rev
+            </button>
+          )}
         </div>
       )}
 

@@ -23,10 +23,10 @@ export function LivePriceBadge({
   const isNegative = changePercent !== null && changePercent < 0;
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 bg-[var(--bg-chrome)] pr-[max(12px,env(safe-area-inset-right))] pb-1.5 pl-[max(12px,env(safe-area-inset-left))] sm:gap-2.5 sm:pb-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 bg-[var(--bg-chrome)] pr-[max(12px,env(safe-area-inset-right))] pb-1 pl-[max(12px,env(safe-area-inset-left))] sm:gap-2.5 sm:pb-2">
       <div
         id="live-price-badge"
-        className="inline-flex max-w-full items-center gap-2 rounded-[var(--radius-lg)] bg-[var(--accent-dark)] px-3 py-1.5 text-white whitespace-nowrap shadow-[0_1px_2px_rgba(0,0,0,0.12)] sm:gap-2.5 sm:px-3.5"
+        className="inline-flex max-w-full items-center gap-2 rounded-[var(--radius-lg)] bg-[var(--accent-dark)] px-2.5 py-1 text-white whitespace-nowrap shadow-[0_1px_2px_rgba(0,0,0,0.12)] sm:gap-2.5 sm:px-3.5 sm:py-1.5"
       >
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium leading-none">
           <span

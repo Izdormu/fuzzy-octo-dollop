@@ -5,7 +5,7 @@ import type {
   UTCTimestamp,
 } from 'lightweight-charts';
 import type { Candle } from '../../../types/market';
-import type { DrawingPoint } from '../types';
+import type { DrawingPoint, MagnetMode } from '../types';
 
 export interface ChartCoordApi {
   chart: IChartApi;
@@ -134,11 +134,25 @@ export function pointToCoordinate(point: DrawingPoint, api: ChartCoordApi): Scre
   return { x, y };
 }
 
+export function constrainAngle45(origin: ScreenPoint, target: ScreenPoint): ScreenPoint {
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.001) {
+    return target;
+  }
+  const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return {
+    x: origin.x + Math.cos(snappedAngle) * len,
+    y: origin.y + Math.sin(snappedAngle) * len,
+  };
+}
+
 export function coordinateToPoint(
   x: number,
   y: number,
   api: ChartCoordApi,
-  magnet: boolean,
+  magnetMode: MagnetMode,
 ): { point: DrawingPoint; snappedCoord?: ScreenPoint } | null {
   const { chart, series, candles } = api;
   if (candles.length === 0) {
@@ -158,7 +172,7 @@ export function coordinateToPoint(
   let price: number = rawPrice;
   let snappedCoord: ScreenPoint | undefined;
 
-  if (magnet) {
+  if (magnetMode !== 'off') {
     const idx = Math.round(logical);
     if (idx >= 0 && idx < candles.length) {
       const candle = candles[idx];
@@ -181,7 +195,8 @@ export function coordinateToPoint(
       }
 
       const snapX = timeToCoordinate(candle.time, api);
-      if (snapX !== null && bestDist <= 42) {
+      const withinThreshold = magnetMode === 'strong' || bestDist <= 22;
+      if (snapX !== null && Number.isFinite(bestDist) && withinThreshold) {
         price = bestPrice;
         snappedCoord = { x: snapX, y: bestY };
       }

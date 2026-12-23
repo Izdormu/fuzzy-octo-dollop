@@ -8,6 +8,7 @@ import {
   type DrawingToolId,
   type FibSettings,
   type GraphicalOrderDrawing,
+  type MagnetMode,
   type PositionDrawing,
   type RiskConfig,
   type StoredMarketDrawingsRecord,
@@ -114,9 +115,14 @@ export function useDrawingsStore(marketKey: string) {
   const [drawings, setDrawings] = useState<DrawingObject[]>(() => loadMarketDrawings(marketKey));
   const [activeTool, setActiveTool] = useState<DrawingToolId>('cursor');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [magnetEnabled, setMagnetEnabled] = useState(false);
+  const [magnetMode, setMagnetMode] = useState<MagnetMode>('off');
+  const [stayInDrawingMode, setStayInDrawingMode] = useState(false);
   const [hideAll, setHideAll] = useState(false);
   const [lockAll, setLockAll] = useState(false);
+
+  const cycleMagnetMode = useCallback(() => {
+    setMagnetMode((prev) => (prev === 'off' ? 'weak' : prev === 'weak' ? 'strong' : 'off'));
+  }, []);
   const [fibTemplate, setFibTemplate] = useState<FibSettings>(() => loadFibTemplate());
   const [defaultRisk, setDefaultRiskState] = useState<RiskConfig>(() => loadRiskDefaults());
 
@@ -404,8 +410,11 @@ export function useDrawingsStore(marketKey: string) {
     selectedId,
     setSelectedId,
     selectedDrawing,
-    magnetEnabled,
-    setMagnetEnabled,
+    magnetMode,
+    setMagnetMode,
+    cycleMagnetMode,
+    stayInDrawingMode,
+    setStayInDrawingMode,
     hideAll,
     setHideAll,
     lockAll,
