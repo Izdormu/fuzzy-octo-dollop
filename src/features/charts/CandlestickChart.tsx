@@ -257,15 +257,12 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           containerWidth < MOBILE_BREAKPOINT_PX
             ? DEFAULT_VISIBLE_BARS_MOBILE
             : DEFAULT_VISIBLE_BARS_DESKTOP;
-        if (list.length > visibleBars) {
-          chart.timeScale().setVisibleLogicalRange({
-            from: list.length - visibleBars,
-            to: list.length + 6,
-          });
-        } else {
-          chart.timeScale().fitContent();
-        }
-        chart.timeScale().scrollToRealTime();
+        const halfBars = Math.max(10, Math.round(visibleBars / 2));
+        const lastIdx = list.length - 1;
+        chart.timeScale().setVisibleLogicalRange({
+          from: lastIdx - halfBars,
+          to: lastIdx + halfBars,
+        });
       }
 
       chart.priceScale('right').applyOptions({ autoScale: true });
@@ -777,20 +774,13 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       scheduleOverlaySync();
     }, [priceScaleMode, scheduleOverlaySync]);
 
-    // Re-enable auto-scaling and fit visible bars on user demand ("Auto").
+    // Re-enable auto-scaling and center the latest candle on user demand ("Auto").
     useEffect(() => {
       if (autoScaleSignal === 0) {
         return;
       }
-      const chart = chartRef.current;
-      if (!chart) {
-        return;
-      }
-      chart.priceScale('right').applyOptions({ autoScale: true });
-      chart.timeScale().fitContent();
-      syncAutoScaleState();
-      scheduleOverlaySync();
-    }, [autoScaleSignal, syncAutoScaleState, scheduleOverlaySync]);
+      resetCameraToLatestPrice();
+    }, [autoScaleSignal, resetCameraToLatestPrice]);
 
     // Expose imperative WS tick handler so updates never re-render the full candle array.
     useImperativeHandle(ref, () => ({
