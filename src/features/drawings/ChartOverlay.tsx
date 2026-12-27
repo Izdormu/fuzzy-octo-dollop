@@ -62,6 +62,7 @@ export interface ChartOverlayBridge {
 
 interface ChartOverlayProps {
   bridge: ChartOverlayBridge;
+  marketKey?: string;
   symbol: string;
   precision: number;
   drawings: DrawingObject[];
@@ -175,6 +176,7 @@ function isTwoPointTool(tool: DrawingToolId): boolean {
 
 export function ChartOverlay({
   bridge,
+  marketKey,
   symbol,
   precision,
   drawings,
@@ -953,7 +955,9 @@ export function ChartOverlay({
     return null;
   }
 
-  const visibleDrawings = hideAll ? [] : drawings.filter((d) => d.visible);
+  const visibleDrawings = hideAll
+    ? []
+    : drawings.filter((d) => d.visible && (!marketKey || !d.marketKey || d.marketKey === marketKey));
   const visibleHandleRadius = isCoarsePointer ? 6 : 4.5;
 
   // Axis badges rendered cleanly in the right Y-axis and bottom X-axis strips.
@@ -1706,7 +1710,13 @@ export function ChartOverlay({
 
       const leftX = Math.min(x1, x2);
       const rightX = Math.max(x1, x2);
-      const width = Math.max(60, rightX - leftX);
+      const width = Math.max(28, rightX - leftX);
+      if (leftX + width < -40 || leftX > plotWidth + 40) {
+        return null;
+      }
+      const visLeft = Math.max(0, leftX);
+      const visRight = Math.min(plotWidth, leftX + width);
+      const visCenterX = (visLeft + visRight) / 2;
       const tpTop = Math.min(yEntry, yTp);
       const tpH = Math.max(1, Math.abs(yTp - yEntry));
       const slTop = Math.min(yEntry, ySl);
@@ -1744,11 +1754,11 @@ export function ChartOverlay({
       const totalHeaderW = pillW + scoreGap + scorePillW;
 
       // Always keep the Entry/R:R/Size pill and Score pill ABOVE the box — never on the Entry divider line.
-      let pillLeft = Math.max(6, Math.min(plotWidth - totalHeaderW - 6, leftX + width / 2 - totalHeaderW / 2));
+      let pillLeft = Math.max(6, Math.min(plotWidth - totalHeaderW - 6, visCenterX - totalHeaderW / 2));
       let pillTop = boxTop - pillH - 7;
       let stackScoreAbove = false;
       if (totalHeaderW > plotWidth - 16) {
-        pillLeft = Math.max(6, Math.min(plotWidth - pillW - 6, leftX + width / 2 - pillW / 2));
+        pillLeft = Math.max(6, Math.min(plotWidth - pillW - 6, visCenterX - pillW / 2));
         stackScoreAbove = true;
       }
       if (pillTop < (stackScoreAbove && showScorePill ? 24 : 4)) {
@@ -1760,7 +1770,7 @@ export function ChartOverlay({
           pillLeft = leftX + width + 8;
           stackScoreAbove = false;
         } else {
-          pillLeft = 6;
+          pillLeft = Math.max(6, Math.min(plotWidth - totalHeaderW - 6, visCenterX - totalHeaderW / 2));
         }
       }
 
@@ -1840,7 +1850,7 @@ export function ChartOverlay({
           {/* TP & SL zone labels kept cleanly away from the Entry boundary */}
           {tpH >= 20 && (
             <text
-              x={leftX + width / 2}
+              x={visCenterX}
               y={d.side === 'long' ? tpTop + 13 : tpTop + tpH - 6}
               fill={d.monochrome ? '#141517' : '#145c3c'}
               fontSize={10}
@@ -1853,7 +1863,7 @@ export function ChartOverlay({
           )}
           {slH >= 20 && (
             <text
-              x={leftX + width / 2}
+              x={visCenterX}
               y={d.side === 'long' ? slTop + slH - 6 : slTop + 13}
               fill={d.monochrome ? '#141517' : '#8a2d2d'}
               fontSize={10}
@@ -1938,14 +1948,14 @@ export function ChartOverlay({
           {isSelected && !isLocked && (
             <>
               {renderHandle(
-                leftX + width / 2,
+                visCenterX,
                 yTp,
                 'tp',
                 (e) => startDrag({ kind: 'pos_tp', drawingId: d.id }, e, d),
                 'ns-resize',
               )}
               {renderHandle(
-                leftX + width / 2,
+                visCenterX,
                 ySl,
                 'sl',
                 (e) => startDrag({ kind: 'pos_sl', drawingId: d.id }, e, d),

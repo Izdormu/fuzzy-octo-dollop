@@ -9,12 +9,15 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useTranslation, type TranslateFn } from '../../i18n/LanguageContext';
+import type { TranslationKey } from '../../i18n/translations';
 import { formatPrice } from '../../utils/formatters';
 import type { GraphicalOrderDrawing, PositionDrawing } from '../drawings/types';
 import { calculatePositionMetrics, extractBaseAsset, formatQty } from '../drawings/utils/positionMath';
 import type {
   ConfluenceVerdict,
+  DetectorGroup,
   DetectorId,
+  DetectorResult,
   DetectorStatus,
   OrderScannerReport,
   ScannerSettings,
@@ -56,6 +59,51 @@ const VERDICT_STYLES: Record<
     bar: '#A63A3A',
   },
 };
+
+const GROUP_ORDER: ReadonlyArray<{ group: DetectorGroup; labelKey: TranslationKey }> = [
+  { group: 'entry', labelKey: 'scanner.group.entry' },
+  { group: 'sl', labelKey: 'scanner.group.sl' },
+  { group: 'tp', labelKey: 'scanner.group.tp' },
+];
+
+function getSubScoreColor(score: number): string {
+  if (score >= 70) return '#2E7D5B';
+  if (score >= 45) return '#9A6B20';
+  return '#A63A3A';
+}
+
+function getCalloutStyle(tone: DetectorResult['calloutTone']): {
+  color: string;
+  bg: string;
+  border: string;
+} {
+  if (tone === 'positive') {
+    return {
+      color: '#2E7D5B',
+      bg: 'rgba(46, 125, 91, 0.10)',
+      border: 'rgba(46, 125, 91, 0.26)',
+    };
+  }
+  if (tone === 'danger') {
+    return {
+      color: '#A63A3A',
+      bg: 'rgba(166, 58, 58, 0.10)',
+      border: 'rgba(166, 58, 58, 0.26)',
+    };
+  }
+  if (tone === 'warn') {
+    return {
+      color: '#9A6B20',
+      bg: 'rgba(154, 107, 32, 0.10)',
+      border: 'rgba(154, 107, 32, 0.26)',
+    };
+  }
+  return {
+    color: '#4B5563',
+    bg: 'rgba(107, 114, 128, 0.10)',
+    border: 'rgba(107, 114, 128, 0.24)',
+  };
+}
 
 function getDotColor(status: DetectorStatus, enabled: boolean): string {
   if (!enabled || status === 'na') {
@@ -194,7 +242,10 @@ export function OrderScannerPanel({
           ? 'N/A'
           : `${d.score}/${d.maxScore}`;
       const reason = t(d.summaryKey, localizeParams(d.summaryParams, t));
-      return `- [${formatStatusToken(d.status, enabled, t)}] ${t(d.labelKey)} (${scorePart}): ${reason}`;
+      const calloutText = d.calloutKey
+        ? ` [${t(d.calloutKey, localizeParams(d.calloutParams, t))}]`
+        : '';
+      return `- [${formatStatusToken(d.status, enabled, t)}] ${t(d.labelKey)} (${scorePart}): ${reason}${calloutText}`;
     });
 
     const bt = report.backtest;
@@ -204,6 +255,8 @@ export function OrderScannerPanel({
         ? `${t('scanner.backtestMatched')}: ${bt.matchedSetups} | ${t('scanner.backtestWinRate')}: ${bt.tpBeforeSlPct.toFixed(1)}% | ${t('scanner.backtestEv')}: ${evSigned}${bt.isSmallSample ? ` (${t('scanner.backtestSmallSample')})` : ''}`
         : t('scanner.backtestNoMatches');
 
+    const subScoreLine = `${t('scanner.group.entry')}: ${report.subScores.entry.score}/100 | ${t('scanner.group.sl')}: ${report.subScores.sl.score}/100 | ${t('scanner.group.tp')}: ${report.subScores.tp.score}/100`;
+
     const lines = [
       t('scanner.packet.title'),
       `${t('scanner.packet.pair')}: ${report.symbol} (${marketLabel})`,
@@ -212,6 +265,7 @@ export function OrderScannerPanel({
       `${t('scanner.packet.setup')}: ${report.direction.toUpperCase()} ${kindLabel} | R:R ${rrStr} | ${t('pos.size')}: ${sizeStr}`,
       `${t('scanner.packet.levels')}: Entry ${formatPrice(report.entry, precision)} | SL ${report.sl !== null ? formatPrice(report.sl, precision) : '—'} | TP ${report.tp !== null ? formatPrice(report.tp, precision) : '—'}`,
       `${t('scanner.packet.score')}: ${report.score}/100 (${t(report.verdictKey)})`,
+      subScoreLine,
       '',
       `${t('scanner.packet.redFlags')}:`,
       ...flagLines,
@@ -337,6 +391,31 @@ export function OrderScannerPanel({
             className="h-full rounded-full transition-all duration-200"
           />
         </div>
+
+        {/* Sub-score Strip: Entry Context | SL Quality | TP Quality */}
+        <div id="scanner-subscores" className="grid grid-cols-3 gap-1.5 pt-0.5 tabular-nums">
+          {GROUP_ORDER.map(({ group, labelKey }) => {
+            const sub = report.subScores[group];
+            const color = sub.max > 0 ? getSubScoreColor(sub.score) : '#9CA3AF';
+            return (
+              <div
+                key={group}
+                id={`scanner-subscore-${group}`}
+                className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-page)] px-1.5 py-1 text-center"
+              >
+                <span className="block truncate text-[9px] font-medium text-[var(--text-muted)]">
+                  {t(labelKey)}
+                </span>
+                <span
+                  style={{ color }}
+                  className="block text-[12px] font-bold leading-tight mt-0.5"
+                >
+                  {sub.max > 0 ? `${sub.score}` : '—'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* 1. Red Flags (pinned when present) */}
@@ -359,7 +438,7 @@ export function OrderScannerPanel({
             {report.redFlags.map((flag) => (
               <li
                 key={flag.id}
-                className="flex items-start gap-1.5 text-[10.5px] leading-snug text-[#7C2929]"
+                className="flex items-start gap-1.5 text-[10.5px] leading-snug text-[#7C2929] tabular-nums"
               >
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-[#A63A3A]" aria-hidden="true" />
                 <span>{t(flag.messageKey, localizeParams(flag.messageParams, t))}</span>
@@ -369,7 +448,7 @@ export function OrderScannerPanel({
         </div>
       )}
 
-      {/* 2. Factors (7) Checklist with ON/OFF Toggles */}
+      {/* 2. Grouped Factors (8) Checklist with ON/OFF Toggles */}
       <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-2.5 py-1.5">
           <span className="text-[11px] font-semibold text-[var(--text-primary)]">
@@ -381,66 +460,102 @@ export function OrderScannerPanel({
           </span>
         </div>
 
-        <div className="divide-y divide-[var(--border-subtle)]">
-          {report.detectors.map((d) => {
-            const enabled = settings.enabledDetectors[d.id];
-            const isNa = d.status === 'na';
-            const dotColor = getDotColor(d.status, enabled);
-            const scoreText = !enabled
-              ? t('scanner.disabled')
-              : isNa
-                ? t('scanner.det.futures.spotNa')
-                : `${d.score}/${d.maxScore}`;
-
+        <div>
+          {GROUP_ORDER.map(({ group, labelKey }) => {
+            const items = report.detectors.filter((d) => d.group === group);
+            if (items.length === 0) return null;
+            const sub = report.subScores[group];
             return (
-              <div
-                key={d.id}
-                className={`px-2.5 py-2 transition-opacity ${enabled ? '' : 'opacity-50'}`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-start gap-2">
-                    <span
-                      style={{ backgroundColor: dotColor }}
-                      className="mt-1 h-2 w-2 shrink-0 rounded-full"
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                        <span className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
-                          {t(d.labelKey)}
-                        </span>
-                        <span
-                          className="text-[10px] font-semibold tabular-nums"
-                          style={{ color: enabled && !isNa ? dotColor : '#6B7280' }}
-                        >
-                          {scoreText}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-secondary)] tabular-nums">
-                        {t(d.summaryKey, localizeParams(d.summaryParams, t))}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    id={`scanner-toggle-${d.id}`}
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    aria-label={t('scanner.toggleFactorAria', { name: t(d.labelKey) })}
-                    onClick={() => onToggleDetector(d.id)}
-                    className={`mt-0.5 relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
-                      enabled
-                        ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)]'
-                        : 'border-[var(--border-axis)] bg-[var(--bg-page)]'
-                    }`}
+              <div key={group} className="border-b last:border-b-0 border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between bg-[var(--bg-page)]/70 px-2.5 py-1 border-b border-[var(--border-subtle)]/70">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {t(labelKey)}
+                  </span>
+                  <span
+                    className="text-[9.5px] font-bold tabular-nums"
+                    style={{ color: sub.max > 0 ? getSubScoreColor(sub.score) : '#9CA3AF' }}
                   >
-                    <span
-                      className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
-                        enabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
+                    {sub.max > 0 ? `${sub.earned}/${sub.max}` : '—'}
+                  </span>
+                </div>
+
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {items.map((d) => {
+                    const enabled = settings.enabledDetectors[d.id];
+                    const isNa = d.status === 'na';
+                    const dotColor = getDotColor(d.status, enabled);
+                    const scoreText = !enabled
+                      ? t('scanner.disabled')
+                      : isNa
+                        ? t('scanner.det.futures.spotNa')
+                        : `${d.score}/${d.maxScore}`;
+                    const calloutStyle = d.calloutKey ? getCalloutStyle(d.calloutTone) : null;
+
+                    return (
+                      <div
+                        key={d.id}
+                        className={`px-2.5 py-2 transition-opacity ${enabled ? '' : 'opacity-50'}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-start gap-2">
+                            <span
+                              style={{ backgroundColor: dotColor }}
+                              className="mt-1 h-2 w-2 shrink-0 rounded-full"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                <span className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
+                                  {t(d.labelKey)}
+                                </span>
+                                <span
+                                  className="text-[10px] font-semibold tabular-nums"
+                                  style={{ color: enabled && !isNa ? dotColor : '#6B7280' }}
+                                >
+                                  {scoreText}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-secondary)] tabular-nums">
+                                {t(d.summaryKey, localizeParams(d.summaryParams, t))}
+                              </p>
+                              {d.calloutKey && calloutStyle && enabled && (
+                                <span
+                                  style={{
+                                    color: calloutStyle.color,
+                                    backgroundColor: calloutStyle.bg,
+                                    borderColor: calloutStyle.border,
+                                  }}
+                                  className="mt-1 inline-block rounded border px-1.5 py-0.5 text-[9.5px] font-semibold leading-tight tabular-nums"
+                                >
+                                  {t(d.calloutKey, localizeParams(d.calloutParams, t))}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            id={`scanner-toggle-${d.id}`}
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            aria-label={t('scanner.toggleFactorAria', { name: t(d.labelKey) })}
+                            onClick={() => onToggleDetector(d.id)}
+                            className={`mt-0.5 relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+                              enabled
+                                ? 'border-[var(--accent-dark)] bg-[var(--accent-dark)]'
+                                : 'border-[var(--border-axis)] bg-[var(--bg-page)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                                enabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

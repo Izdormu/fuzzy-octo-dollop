@@ -274,7 +274,7 @@ const en = {
   // Order Confluence & Pattern Scanner
   'scanner.title': 'Order Analysis',
   'scanner.emptyTitle': 'No position or order selected',
-  'scanner.emptyBody': 'Place a Long/Short position box or planned order on the chart to run the 7-factor confluence scanner.',
+  'scanner.emptyBody': 'Place a Long/Short position box or planned order on the chart to run the structural confluence scanner.',
   'scanner.openPlan': 'Create Planned Order',
   'scanner.htfBadge': 'HTF: {tf}',
   'scanner.syncing': 'Syncing...',
@@ -284,7 +284,10 @@ const en = {
   'scanner.verdict.neutral': 'Neutral / Needs Confirmation',
   'scanner.verdict.high_risk': 'High Risk',
   'scanner.redFlagsTitle': 'Risks / Red Flags',
-  'scanner.factorsTitle': 'Factors (7)',
+  'scanner.factorsTitle': 'Factors (8)',
+  'scanner.group.entry': 'Entry Context',
+  'scanner.group.sl': 'SL Quality',
+  'scanner.group.tp': 'TP Quality',
   'scanner.disabled': 'OFF',
   'scanner.toggleFactorAria': 'Toggle factor {name}',
   'scanner.backtestTitle': 'Historical Check (Local)',
@@ -314,7 +317,8 @@ const en = {
   'scanner.det.volatility.label': 'Volatility (ATR / Squeeze)',
   'scanner.det.vwap_volume.label': 'VWAP & Volume',
   'scanner.det.structure_fib.label': 'Structure + 0.5–0.618 Retest',
-  'scanner.det.atr_rr.label': 'ATR Stop & R:R Filter',
+  'scanner.det.sl_structure.label': 'SL Structure & Noise',
+  'scanner.det.tp_obstacles.label': 'TP Target & Obstacles',
   'scanner.det.futures_crowding.label': 'Funding & Open Interest',
 
   // Detector summaries
@@ -326,8 +330,6 @@ const en = {
 
   'scanner.det.liquidity_sweep.noData': 'Not enough candles for swing analysis',
   'scanner.det.liquidity_sweep.swept': 'Recent wick sweep & close back inside ({level})',
-  'scanner.det.liquidity_sweep.sweptSlVulnerable': 'Sweep detected ({level}), but SL sits close to pool',
-  'scanner.det.liquidity_sweep.slVulnerable': 'SL near untouched liquidity ({level}, {dist} ATR away)',
   'scanner.det.liquidity_sweep.none': 'No recent sweep in last 10 bars · {level} clear',
 
   'scanner.det.volatility.noData': 'Insufficient history for ATR / Bollinger Bands',
@@ -349,13 +351,22 @@ const en = {
   'scanner.det.structure_fib.outsideZone': 'Entry at {ratio} of latest BOS leg (outside 0.5–0.618)',
   'scanner.det.structure_fib.oppositeBos': 'Latest BOS ({dir}) opposes planned entry',
 
-  'scanner.det.atr_rr.noData': 'ATR(14) unavailable for stop-noise check',
-  'scanner.det.atr_rr.missingSlTp': 'Add both SL and TP to validate stop noise & R:R',
-  'scanner.det.atr_rr.inverted': 'SL/TP levels are inverted relative to Entry',
-  'scanner.det.atr_rr.pass': 'SL {slAtr} ATR · R:R {rr} (healthy buffer & reward)',
-  'scanner.det.atr_rr.ok': 'SL {slAtr} ATR · R:R {rr} (acceptable)',
-  'scanner.det.atr_rr.warn': 'SL {slAtr} ATR · R:R {rr} (check stop/target balance)',
-  'scanner.det.atr_rr.fail': 'SL {slAtr} ATR · R:R {rr} (outside risk thresholds)',
+  'scanner.det.sl_structure.noData': 'ATR(14) unavailable for SL analysis',
+  'scanner.det.sl_structure.missing': 'Add a Stop-Loss to evaluate structure & noise',
+  'scanner.det.sl_structure.inverted': 'Stop-Loss is on the wrong side of Entry',
+  'scanner.det.sl_structure.tight': 'SL {slAtr} ATR — tight stop, high noise risk',
+  'scanner.det.sl_structure.wide': 'SL {slAtr} ATR — inefficiently wide stop (> 3.5 ATR)',
+  'scanner.det.sl_structure.trap': 'SL {slAtr} ATR · exposed near untouched pool at {price}',
+  'scanner.det.sl_structure.shielded': 'SL {slAtr} ATR · protected behind structure ({price})',
+  'scanner.det.sl_structure.ok': 'SL {slAtr} ATR · balanced volatility buffer',
+
+  'scanner.det.tp_obstacles.noData': 'ATR(14) unavailable for TP analysis',
+  'scanner.det.tp_obstacles.missing': 'Add a Take-Profit to check R:R & obstacles',
+  'scanner.det.tp_obstacles.inverted': 'Take-Profit is on the wrong side of Entry',
+  'scanner.det.tp_obstacles.blocked': 'R:R {rr} · {count} opposing level(s) before TP (first: {price})',
+  'scanner.det.tp_obstacles.far': 'R:R {rr} · TP is {tpAtr} ATR away (stretch intraday target)',
+  'scanner.det.tp_obstacles.targeted': 'R:R {rr} · aligned cleanly before target at {price}',
+  'scanner.det.tp_obstacles.clean': 'R:R {rr} · clear path ({tpAtr} ATR to TP)',
 
   'scanner.det.futures.spotNa': 'N/A (Spot)',
   'scanner.det.futures.noData': 'Futures metrics loading or unavailable',
@@ -363,12 +374,21 @@ const en = {
   'scanner.det.futures.supportive': 'Funding {funding}% · OI 12h {oi12}% (balanced/supportive)',
   'scanner.det.futures.neutral': 'Funding {funding}% · OI 12h {oi12}% / 4h {oi4}%',
 
+  // Callout pills
+  'scanner.callout.swept': 'Swept {kind} @ {price}',
+  'scanner.callout.zone': '{kind}: {low}–{high}',
+  'scanner.callout.shield': 'Shield: {kind} @ {price}',
+  'scanner.callout.trap': 'Trap: {kind} @ {price}',
+  'scanner.callout.barrier': 'Barrier: {kind} @ {price} ({count})',
+  'scanner.callout.target': 'Target: {kind} @ {price}',
+
   // Red flag messages
   'scanner.flag.counterTrendHtf': 'Counter-trend vs HTF ({tf} {bias})',
-  'scanner.flag.slAtLiquidity': 'SL sits near untouched liquidity ({level})',
   'scanner.flag.overextendedAtr': 'Overextended move (>2 ATR)',
   'scanner.flag.weakVwapChase': 'Extended past VWAP on weak volume ({volRatio}x)',
   'scanner.flag.tightStopAtr': 'Stop tighter than 0.65 ATR — high noise risk',
+  'scanner.flag.slLiquidityTrap': 'SL exposed to liquidity sweep ({kind} at {price})',
+  'scanner.flag.tpObstacle': 'Opposing level before TP at {price} ({kind})',
   'scanner.flag.lowRr': 'Low R:R (< 1.5)',
   'scanner.flag.invertedSlTp': 'Inverted SL / TP relative to Entry',
   'scanner.flag.crowdedFutures': 'Crowded futures positioning',
@@ -383,7 +403,7 @@ const en = {
   'scanner.packet.score': 'Confluence Score',
   'scanner.packet.redFlags': 'Risks / Red Flags',
   'scanner.packet.none': 'None',
-  'scanner.packet.factors': 'Factors (7)',
+  'scanner.packet.factors': 'Factors (8)',
   'scanner.packet.backtest': 'Historical Check (Local)',
   'scanner.packet.note': 'Note: Client-side planning/simulation only (public Bybit v5 data).',
 } as const;
@@ -664,7 +684,7 @@ const uk: Record<TranslationKey, string> = {
   // Order Confluence & Pattern Scanner
   'scanner.title': 'Аналіз ордера',
   'scanner.emptyTitle': 'Немає вибраної позиції чи ордера',
-  'scanner.emptyBody': 'Додайте бокс Long/Short або планований ордер на графік, щоб запустити 7-факторний сканер збігів.',
+  'scanner.emptyBody': 'Додайте бокс Long/Short або планований ордер на графік, щоб запустити структурний сканер збігів.',
   'scanner.openPlan': 'Створити планований ордер',
   'scanner.htfBadge': 'Старший ТФ: {tf}',
   'scanner.syncing': 'Синхр...',
@@ -674,7 +694,10 @@ const uk: Record<TranslationKey, string> = {
   'scanner.verdict.neutral': 'Нейтрально / потрібне підтвердження',
   'scanner.verdict.high_risk': 'Високий ризик',
   'scanner.redFlagsTitle': 'Ризики / Помилки',
-  'scanner.factorsTitle': 'Фактори (7)',
+  'scanner.factorsTitle': 'Фактори (8)',
+  'scanner.group.entry': 'Контекст входу',
+  'scanner.group.sl': 'Якість SL',
+  'scanner.group.tp': 'Якість TP',
   'scanner.disabled': 'ВИМК',
   'scanner.toggleFactorAria': 'Перемкнути фактор {name}',
   'scanner.backtestTitle': 'Історична перевірка (локальна)',
@@ -704,7 +727,8 @@ const uk: Record<TranslationKey, string> = {
   'scanner.det.volatility.label': 'Волатильність (ATR / Squeeze)',
   'scanner.det.vwap_volume.label': "VWAP та об'єм",
   'scanner.det.structure_fib.label': 'Злам структури + ретест 0.5–0.618',
-  'scanner.det.atr_rr.label': 'Фільтр стопу (ATR) та R:R',
+  'scanner.det.sl_structure.label': 'Захист і розмір SL',
+  'scanner.det.tp_obstacles.label': 'Реалістичність TP і перешкоди',
   'scanner.det.futures_crowding.label': 'Фандинг та Open Interest',
 
   // Detector summaries
@@ -716,8 +740,6 @@ const uk: Record<TranslationKey, string> = {
 
   'scanner.det.liquidity_sweep.noData': 'Недостатньо свічок для аналізу свінгів',
   'scanner.det.liquidity_sweep.swept': 'Нещодавнє зняття тінню та повернення ({level})',
-  'scanner.det.liquidity_sweep.sweptSlVulnerable': 'Зняття є ({level}), але SL надто близько до пулу',
-  'scanner.det.liquidity_sweep.slVulnerable': 'SL біля незнятої ліквідності ({level}, {dist} ATR)',
   'scanner.det.liquidity_sweep.none': 'Зняття за останні 10 барів немає · {level} чисто',
 
   'scanner.det.volatility.noData': 'Недостатньо історії для ATR / смуг Боллінджера',
@@ -739,13 +761,22 @@ const uk: Record<TranslationKey, string> = {
   'scanner.det.structure_fib.outsideZone': 'Вхід на рівні {ratio} імпульсу BOS (поза 0.5–0.618)',
   'scanner.det.structure_fib.oppositeBos': 'Останній BOS ({dir}) суперечить напрямку входу',
 
-  'scanner.det.atr_rr.noData': 'ATR(14) недоступний для перевірки стопу',
-  'scanner.det.atr_rr.missingSlTp': 'Додайте SL і TP для перевірки шуму стопу та R:R',
-  'scanner.det.atr_rr.inverted': 'Рівні SL/TP інвертовані відносно ціни входу',
-  'scanner.det.atr_rr.pass': 'SL {slAtr} ATR · R:R {rr} (надійний буфер і потенціал)',
-  'scanner.det.atr_rr.ok': 'SL {slAtr} ATR · R:R {rr} (прийнятно)',
-  'scanner.det.atr_rr.warn': 'SL {slAtr} ATR · R:R {rr} (перевірте баланс SL/TP)',
-  'scanner.det.atr_rr.fail': 'SL {slAtr} ATR · R:R {rr} (поза межами ризику)',
+  'scanner.det.sl_structure.noData': 'ATR(14) недоступний для аналізу SL',
+  'scanner.det.sl_structure.missing': 'Додайте Stop-Loss для оцінки структури та шуму',
+  'scanner.det.sl_structure.inverted': 'Stop-Loss розташований не з того боку від входу',
+  'scanner.det.sl_structure.tight': 'SL {slAtr} ATR — вузький стоп, високий ризик шуму',
+  'scanner.det.sl_structure.wide': 'SL {slAtr} ATR — занадто широкий стоп (> 3.5 ATR)',
+  'scanner.det.sl_structure.trap': 'SL {slAtr} ATR · у зоні незнятої ліквідності біля {price}',
+  'scanner.det.sl_structure.shielded': 'SL {slAtr} ATR · захищено за структурою ({price})',
+  'scanner.det.sl_structure.ok': 'SL {slAtr} ATR · збалансований буфер волатильності',
+
+  'scanner.det.tp_obstacles.noData': 'ATR(14) недоступний для аналізу TP',
+  'scanner.det.tp_obstacles.missing': 'Додайте Take-Profit для оцінки R:R та перешкод',
+  'scanner.det.tp_obstacles.inverted': 'Take-Profit розташований не з того боку від входу',
+  'scanner.det.tp_obstacles.blocked': 'R:R {rr} · {count} перешкод(а) до TP (перша: {price})',
+  'scanner.det.tp_obstacles.far': 'R:R {rr} · TP на відстані {tpAtr} ATR (далека ціль)',
+  'scanner.det.tp_obstacles.targeted': 'R:R {rr} · чисто вирівняно перед ціллю {price}',
+  'scanner.det.tp_obstacles.clean': 'R:R {rr} · чистий шлях ({tpAtr} ATR до TP)',
 
   'scanner.det.futures.spotNa': 'Н/Д (Спот)',
   'scanner.det.futures.noData': "Метрики ф'ючерсів завантажуються або недоступні",
@@ -753,12 +784,21 @@ const uk: Record<TranslationKey, string> = {
   'scanner.det.futures.supportive': 'Фандинг {funding}% · OI 12г {oi12}% (збалансовано)',
   'scanner.det.futures.neutral': 'Фандинг {funding}% · OI 12г {oi12}% / 4г {oi4}%',
 
+  // Callout pills
+  'scanner.callout.swept': 'Знято {kind} @ {price}',
+  'scanner.callout.zone': '{kind}: {low}–{high}',
+  'scanner.callout.shield': 'Захист: {kind} @ {price}',
+  'scanner.callout.trap': 'Пастка: {kind} @ {price}',
+  'scanner.callout.barrier': 'Барʼєр: {kind} @ {price} ({count})',
+  'scanner.callout.target': 'Ціль: {kind} @ {price}',
+
   // Red flag messages
   'scanner.flag.counterTrendHtf': 'Контртренд проти старшого ТФ ({tf} {bias})',
-  'scanner.flag.slAtLiquidity': 'Стоп біля незнятої ліквідності ({level})',
   'scanner.flag.overextendedAtr': 'Перегрітий рух (>2 ATR)',
   'scanner.flag.weakVwapChase': "Вхід далеко за VWAP на слабкому об'ємі ({volRatio}x)",
   'scanner.flag.tightStopAtr': 'Стоп вужчий за 0.65 ATR — високий ризик вибиття шумом',
+  'scanner.flag.slLiquidityTrap': 'SL у зоні зняття ліквідності ({kind} біля {price})',
+  'scanner.flag.tpObstacle': 'Сильний рівень на шляху до TP: {price} ({kind})',
   'scanner.flag.lowRr': 'Низький R:R (< 1.5)',
   'scanner.flag.invertedSlTp': 'Інвертовані SL / TP відносно ціни входу',
   'scanner.flag.crowdedFutures': "Перегрів ф'ючерсів",
@@ -773,7 +813,7 @@ const uk: Record<TranslationKey, string> = {
   'scanner.packet.score': 'Індекс збігу',
   'scanner.packet.redFlags': 'Ризики / Помилки',
   'scanner.packet.none': 'Немає',
-  'scanner.packet.factors': 'Фактори (7)',
+  'scanner.packet.factors': 'Фактори (8)',
   'scanner.packet.backtest': 'Історична перевірка (локальна)',
   'scanner.packet.note': 'Примітка: виключно локальне планування / симуляція (публічний Bybit API v5).',
 };

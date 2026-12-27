@@ -8,8 +8,11 @@ export type DetectorId =
   | 'volatility'
   | 'vwap_volume'
   | 'structure_fib'
-  | 'atr_rr'
+  | 'sl_structure'
+  | 'tp_obstacles'
   | 'futures_crowding';
+
+export type DetectorGroup = 'entry' | 'sl' | 'tp';
 
 export type DetectorCategory =
   | 'structure'
@@ -28,8 +31,9 @@ export const ALL_DETECTOR_IDS: readonly DetectorId[] = [
   'volatility',
   'vwap_volume',
   'structure_fib',
-  'atr_rr',
   'futures_crowding',
+  'sl_structure',
+  'tp_obstacles',
 ] as const;
 
 export interface ScannerOrderInput {
@@ -53,6 +57,7 @@ export interface RedFlagItem {
 
 export interface DetectorResult {
   id: DetectorId;
+  group: DetectorGroup;
   labelKey: TranslationKey;
   category: DetectorCategory;
   status: DetectorStatus;
@@ -60,7 +65,17 @@ export interface DetectorResult {
   maxScore: number;
   summaryKey: TranslationKey;
   summaryParams?: Record<string, string | number>;
+  calloutKey?: TranslationKey;
+  calloutParams?: Record<string, string | number>;
+  calloutTone?: 'positive' | 'warn' | 'danger' | 'neutral';
   redFlags: RedFlagItem[];
+}
+
+export interface GroupSubScore {
+  /** Normalized 0..100 score for the group (based on enabled, non-NA detectors). */
+  score: number;
+  earned: number;
+  max: number;
 }
 
 export interface MiniBacktestStats {
@@ -90,6 +105,11 @@ export interface OrderScannerReport {
   sl: number | null;
   tp: number | null;
   score: number;
+  subScores: {
+    entry: GroupSubScore;
+    sl: GroupSubScore;
+    tp: GroupSubScore;
+  };
   verdict: ConfluenceVerdict;
   verdictKey: TranslationKey;
   htfTimeframe: TimeframeId;
@@ -107,8 +127,9 @@ export function createDefaultScannerSettings(): ScannerSettings {
       volatility: true,
       vwap_volume: true,
       structure_fib: true,
-      atr_rr: true,
       futures_crowding: true,
+      sl_structure: true,
+      tp_obstacles: true,
     },
     lookaheadBars: 40,
   };

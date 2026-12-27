@@ -76,6 +76,7 @@ export function ChartsTab({
   const requestSeqRef = useRef(0);
   const referencePriceRef = useRef<number | null>(null);
   const wsCleanupRef = useRef<(() => void) | null>(null);
+  const prevMarketKeyRef = useRef(marketKey);
 
   const [candles, setCandles] = useState<Candle[]>([]);
   const [datasetVersion, setDatasetVersion] = useState(0);
@@ -106,6 +107,7 @@ export function ChartsTab({
     marketType,
     symbol,
     timeframe,
+    precision,
     candles,
     drawings: store.drawings,
     selectedId: store.selectedId,
@@ -329,6 +331,13 @@ export function ChartsTab({
       wsCleanupRef.current = null;
     }
 
+    if (prevMarketKeyRef.current !== marketKey) {
+      prevMarketKeyRef.current = marketKey;
+      setCandles([]);
+      setLivePrice(null);
+      setChangePercent(null);
+    }
+
     setIsLoading(true);
     setErrorState(null);
     setNotice(null);
@@ -468,6 +477,7 @@ export function ChartsTab({
       <>
         <ChartOverlay
           bridge={bridge}
+          marketKey={marketKey}
           symbol={symbol}
           precision={precision}
           drawings={store.drawings}
@@ -525,6 +535,7 @@ export function ChartsTab({
       </>
     ),
     [
+      marketKey,
       symbol,
       precision,
       store,
@@ -626,6 +637,7 @@ export function ChartsTab({
           timeframeLabel={timeframeOption.label}
           precision={precision}
           candles={candles}
+          datasetKey={`${marketKey}:${timeframe}`}
           datasetVersion={datasetVersion}
           indicators={indicators}
           priceScaleMode={priceScaleMode}

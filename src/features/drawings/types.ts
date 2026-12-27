@@ -77,6 +77,8 @@ export interface RiskConfig {
 
 interface DrawingBase {
   id: string;
+  /** Optional owner scope formatted as `${marketType}:${symbol}` (e.g. `linear:BTCUSDT`). */
+  marketKey?: string;
   locked: boolean;
   visible: boolean;
   style: DrawingStyle;

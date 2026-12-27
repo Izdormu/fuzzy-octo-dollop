@@ -13,6 +13,7 @@ import type {
 } from '../drawings/types';
 import { computeConfluenceScore, evaluateAllDetectors } from './detectors';
 import { runLocalMiniBacktest } from './miniBacktest';
+import { buildMarketStructureMap } from './structureModel';
 import {
   ALL_DETECTOR_IDS,
   createDefaultScannerSettings,
@@ -22,22 +23,31 @@ import {
   type ScannerSettings,
 } from './types';
 
-const SCANNER_SETTINGS_KEY = 'bybitview:scanner-settings:v1';
-const DRAG_DEBOUNCE_MS = 150;
+const SCANNER_SETTINGS_KEY = 'bybitview:scanner-settings:v2';
+const LEGACY_SCANNER_SETTINGS_KEY = 'bybitview:scanner-settings:v1';
+const DRAG_THROTTLE_MS = 90;
 
 function loadScannerSettings(): ScannerSettings {
   const defaults = createDefaultScannerSettings();
   try {
-    const raw = window.localStorage.getItem(SCANNER_SETTINGS_KEY);
+    const raw =
+      window.localStorage.getItem(SCANNER_SETTINGS_KEY) ??
+      window.localStorage.getItem(LEGACY_SCANNER_SETTINGS_KEY);
     if (!raw) {
       return defaults;
     }
-    const parsed = JSON.parse(raw) as Partial<ScannerSettings>;
+    const parsed = JSON.parse(raw) as {
+      enabledDetectors?: Record<string, unknown>;
+      lookaheadBars?: unknown;
+    };
     const enabled = { ...defaults.enabledDetectors };
     if (parsed.enabledDetectors && typeof parsed.enabledDetectors === 'object') {
+      const legacyAtr = parsed.enabledDetectors.atr_rr;
       for (const id of ALL_DETECTOR_IDS) {
         if (typeof parsed.enabledDetectors[id] === 'boolean') {
-          enabled[id] = parsed.enabledDetectors[id];
+          enabled[id] = parsed.enabledDetectors[id] as boolean;
+        } else if ((id === 'sl_structure' || id === 'tp_obstacles') && typeof legacyAtr === 'boolean') {
+          enabled[id] = legacyAtr;
         }
       }
     }
@@ -83,6 +93,7 @@ export interface UseOrderScannerParams {
   marketType: MarketType;
   symbol: string;
   timeframe: TimeframeId;
+  precision: number;
   candles: Candle[];
   drawings: DrawingObject[];
   selectedId: string | null;
@@ -102,6 +113,7 @@ export function useOrderScanner({
   marketType,
   symbol,
   timeframe,
+  precision,
   candles,
   drawings,
   selectedId,
@@ -147,38 +159,77 @@ export function useOrderScanner({
     return null;
   }, [drawings, selectedId]);
 
-  const rawOrderInput = useMemo<ScannerOrderInput | null>(
-    () => (targetDrawing ? toOrderInput(targetDrawing) : null),
-    [targetDrawing],
-  );
+  // Extract explicit mutable primitive fields so SL/TP/Entry drags always trigger re-scoring.
+  const tId = targetDrawing?.id ?? null;
+  const tDir = targetDrawing?.side ?? null;
+  const tEntry = targetDrawing?.entryPrice ?? null;
+  const tSl = targetDrawing?.slPrice ?? null;
+  const tTp = targetDrawing?.tpPrice ?? null;
+  const tSourceType = targetDrawing
+    ? targetDrawing.type === 'graphical_order'
+      ? 'order'
+      : 'position'
+    : null;
+  const tOrderType =
+    targetDrawing && targetDrawing.type === 'graphical_order' ? targetDrawing.orderType : undefined;
 
-  // Debounce updates while dragging so Entry/SL/TP dragging remains 60fps.
-  const [debouncedOrder, setDebouncedOrder] = useState<ScannerOrderInput | null>(rawOrderInput);
-  const debounceTimerRef = useRef<number | null>(null);
+  const rawOrderInput = useMemo<ScannerOrderInput | null>(() => {
+    if (!targetDrawing) return null;
+    return toOrderInput(targetDrawing);
+    // Explicitly keyed on all mutable trade fields + market context.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tId, tDir, tEntry, tSl, tTp, tSourceType, tOrderType, marketType, symbol, timeframe, targetDrawing]);
+
+  // Leading + trailing throttle while dragging so SL/TP handles stay 60fps AND scores update live.
+  const [throttledOrder, setThrottledOrder] = useState<ScannerOrderInput | null>(rawOrderInput);
+  const lastEmitRef = useRef(0);
+  const trailingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+    if (trailingTimerRef.current !== null) {
+      window.clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = null;
     }
 
     if (!rawOrderInput || !isDragging) {
-      setDebouncedOrder(rawOrderInput);
+      lastEmitRef.current = Date.now();
+      setThrottledOrder(rawOrderInput);
       return;
     }
 
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      setDebouncedOrder(rawOrderInput);
-    }, DRAG_DEBOUNCE_MS);
+    const now = Date.now();
+    const elapsed = now - lastEmitRef.current;
+    if (elapsed >= DRAG_THROTTLE_MS) {
+      lastEmitRef.current = now;
+      setThrottledOrder(rawOrderInput);
+    } else {
+      trailingTimerRef.current = window.setTimeout(() => {
+        trailingTimerRef.current = null;
+        lastEmitRef.current = Date.now();
+        setThrottledOrder(rawOrderInput);
+      }, DRAG_THROTTLE_MS - elapsed);
+    }
 
     return () => {
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
+      if (trailingTimerRef.current !== null) {
+        window.clearTimeout(trailingTimerRef.current);
+        trailingTimerRef.current = null;
       }
     };
-  }, [rawOrderInput, isDragging]);
+  }, [
+    rawOrderInput,
+    isDragging,
+    tId,
+    tDir,
+    tEntry,
+    tSl,
+    tTp,
+    tSourceType,
+    tOrderType,
+    marketType,
+    symbol,
+    timeframe,
+  ]);
 
   // Fetch HTF candles and futures positioning metrics per market:symbol:tf.
   useEffect(() => {
@@ -247,12 +298,22 @@ export function useOrderScanner({
     });
   }, []);
 
+  const htfCandles = useMemo(
+    () => (htfState.key === contextKey ? htfState.candles : []),
+    [htfState, contextKey],
+  );
+
+  // Pre-compute full-chart structure model ONCE per candles/htfCandles/timeframe change.
+  const structureMap = useMemo(
+    () => buildMarketStructureMap(candles, htfCandles, timeframe),
+    [candles, htfCandles, timeframe],
+  );
+
   const report = useMemo<OrderScannerReport | null>(() => {
-    if (!debouncedOrder || candles.length === 0) {
+    if (!throttledOrder || candles.length === 0) {
       return null;
     }
 
-    const htfCandles = htfState.key === contextKey ? htfState.candles : [];
     const futuresMetrics =
       marketType === 'linear' && futuresState.key === contextKey ? futuresState.metrics : null;
 
@@ -263,30 +324,37 @@ export function useOrderScanner({
       timeframe,
       marketType,
       futuresMetrics,
-      order: debouncedOrder,
+      order: throttledOrder,
+      structureMap,
+      precision,
     });
 
-    const { score, verdict, verdictKey, redFlags } = computeConfluenceScore(detectors, settings);
+    const { score, subScores, verdict, verdictKey, redFlags } = computeConfluenceScore(
+      detectors,
+      settings,
+    );
 
     const backtest = runLocalMiniBacktest({
       candles,
-      order: debouncedOrder,
+      structureMap,
+      order: throttledOrder,
       detectors,
       lookaheadBars: settings.lookaheadBars,
     });
 
     return {
-      orderId: debouncedOrder.id,
+      orderId: throttledOrder.id,
       marketType,
       symbol,
       timeframe,
-      direction: debouncedOrder.direction,
-      sourceType: debouncedOrder.sourceType,
-      orderType: debouncedOrder.orderType,
-      entry: debouncedOrder.entry,
-      sl: debouncedOrder.sl,
-      tp: debouncedOrder.tp,
+      direction: throttledOrder.direction,
+      sourceType: throttledOrder.sourceType,
+      orderType: throttledOrder.orderType,
+      entry: throttledOrder.entry,
+      sl: throttledOrder.sl,
+      tp: throttledOrder.tp,
       score,
+      subScores,
       verdict,
       verdictKey,
       htfTimeframe,
@@ -296,15 +364,17 @@ export function useOrderScanner({
       backtest,
     };
   }, [
-    debouncedOrder,
+    throttledOrder,
     candles,
-    htfState,
+    htfCandles,
+    structureMap,
     futuresState,
     contextKey,
     htfTimeframe,
     timeframe,
     marketType,
     symbol,
+    precision,
     settings,
   ]);
 

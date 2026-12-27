@@ -111,8 +111,20 @@ function cloneDrawings(list: DrawingObject[]): DrawingObject[] {
   return JSON.parse(JSON.stringify(list)) as DrawingObject[];
 }
 
+interface ScopedDrawingsState {
+  ownerKey: string;
+  items: DrawingObject[];
+}
+
+function filterByMarketKey(list: DrawingObject[], marketKey: string): DrawingObject[] {
+  return list.filter((d) => !d.marketKey || d.marketKey === marketKey);
+}
+
 export function useDrawingsStore(marketKey: string) {
-  const [drawings, setDrawings] = useState<DrawingObject[]>(() => loadMarketDrawings(marketKey));
+  const [scoped, setScoped] = useState<ScopedDrawingsState>(() => ({
+    ownerKey: marketKey,
+    items: filterByMarketKey(loadMarketDrawings(marketKey), marketKey),
+  }));
   const [activeTool, setActiveTool] = useState<DrawingToolId>('cursor');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [magnetMode, setMagnetMode] = useState<MagnetMode>('off');
@@ -129,27 +141,31 @@ export function useDrawingsStore(marketKey: string) {
   const [historyVersion, setHistoryVersion] = useState(0);
   const pastRef = useRef<DrawingObject[][]>([]);
   const futureRef = useRef<DrawingObject[][]>([]);
-  const marketKeyRef = useRef(marketKey);
 
-  // Switch drawing layer seamlessly when market:symbol changes.
+  // Strictly switch drawing layer when market:symbol changes (never across timeframe changes).
   useEffect(() => {
-    if (marketKeyRef.current === marketKey) {
+    if (scoped.ownerKey === marketKey) {
       return;
     }
-    marketKeyRef.current = marketKey;
-    const loaded = loadMarketDrawings(marketKey);
+    const loaded = filterByMarketKey(loadMarketDrawings(marketKey), marketKey);
     pastRef.current = [];
     futureRef.current = [];
     setHistoryVersion((v) => v + 1);
-    setDrawings(loaded);
+    setScoped({ ownerKey: marketKey, items: loaded });
     setSelectedId(null);
     setActiveTool('cursor');
-  }, [marketKey]);
+  }, [marketKey, scoped.ownerKey]);
 
-  // Persist current market drawings to localStorage whenever they change.
+  // Persist ONLY when the loaded drawings belong to the active marketKey.
   useEffect(() => {
-    safeWriteJson(`${DRAWINGS_KEY_PREFIX}${marketKeyRef.current}`, drawings);
-  }, [drawings]);
+    if (scoped.ownerKey !== marketKey) {
+      return;
+    }
+    safeWriteJson(`${DRAWINGS_KEY_PREFIX}${scoped.ownerKey}`, scoped.items);
+  }, [scoped, marketKey]);
+
+  const drawings =
+    scoped.ownerKey === marketKey ? filterByMarketKey(scoped.items, marketKey) : [];
 
   const pushPast = useCallback((snapshot: DrawingObject[]) => {
     pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), cloneDrawings(snapshot)];
@@ -166,13 +182,17 @@ export function useDrawingsStore(marketKey: string) {
 
   const addDrawing = useCallback(
     (drawing: DrawingObject) => {
-      setDrawings((prev) => {
-        pushPast(prev);
-        return [...prev, drawing];
+      const stamped: DrawingObject = { ...drawing, marketKey };
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) {
+          return prev;
+        }
+        pushPast(prev.items);
+        return { ownerKey: prev.ownerKey, items: [...prev.items, stamped] };
       });
-      setSelectedId(drawing.id);
+      setSelectedId(stamped.id);
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const updateDrawing = useCallback(
@@ -181,47 +201,58 @@ export function useDrawingsStore(marketKey: string) {
       updater: (obj: DrawingObject) => DrawingObject,
       recordHistory = true,
     ) => {
-      setDrawings((prev) => {
-        const idx = prev.findIndex((item) => item.id === id);
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) {
+          return prev;
+        }
+        const idx = prev.items.findIndex((item) => item.id === id);
         if (idx === -1) {
           return prev;
         }
         if (recordHistory) {
-          pushPast(prev);
+          pushPast(prev.items);
         }
-        const next = prev.slice();
-        next[idx] = updater(prev[idx]);
-        return next;
+        const next = prev.items.slice();
+        const updated = updater(prev.items[idx]);
+        next[idx] = { ...updated, marketKey: updated.marketKey ?? marketKey };
+        return { ownerKey: prev.ownerKey, items: next };
       });
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const removeDrawing = useCallback(
     (id: string) => {
-      setDrawings((prev) => {
-        if (!prev.some((d) => d.id === id)) {
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) {
           return prev;
         }
-        pushPast(prev);
-        return prev.filter((d) => d.id !== id);
+        if (!prev.items.some((d) => d.id === id)) {
+          return prev;
+        }
+        pushPast(prev.items);
+        return { ownerKey: prev.ownerKey, items: prev.items.filter((d) => d.id !== id) };
       });
       setSelectedId((cur) => (cur === id ? null : cur));
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const duplicateDrawing = useCallback(
     (id: string, priceOffset = 0, timeOffset = 0) => {
       let clonedId: string | null = null;
-      setDrawings((prev) => {
-        const source = prev.find((d) => d.id === id);
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) {
+          return prev;
+        }
+        const source = prev.items.find((d) => d.id === id);
         if (!source) {
           return prev;
         }
-        pushPast(prev);
+        pushPast(prev.items);
         const copy = JSON.parse(JSON.stringify(source)) as DrawingObject;
         copy.id = createDrawingId(copy.type);
+        copy.marketKey = marketKey;
         copy.createdAt = Date.now();
         copy.locked = false;
 
@@ -248,25 +279,25 @@ export function useDrawingsStore(marketKey: string) {
         }
 
         clonedId = copy.id;
-        return [...prev, copy];
+        return { ownerKey: prev.ownerKey, items: [...prev.items, copy] };
       });
       if (clonedId) {
         setSelectedId(clonedId);
       }
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const clearAll = useCallback(() => {
-    setDrawings((prev) => {
-      if (prev.length === 0) {
+    setScoped((prev) => {
+      if (prev.ownerKey !== marketKey || prev.items.length === 0) {
         return prev;
       }
-      pushPast(prev);
-      return [];
+      pushPast(prev.items);
+      return { ownerKey: prev.ownerKey, items: [] };
     });
     setSelectedId(null);
-  }, [pushPast]);
+  }, [marketKey, pushPast]);
 
   const undo = useCallback(() => {
     const past = pastRef.current;
@@ -275,13 +306,19 @@ export function useDrawingsStore(marketKey: string) {
     }
     const previous = past[past.length - 1];
     pastRef.current = past.slice(0, -1);
-    setDrawings((current) => {
-      futureRef.current = [...futureRef.current.slice(-(MAX_HISTORY - 1)), cloneDrawings(current)];
-      return previous;
+    setScoped((current) => {
+      if (current.ownerKey !== marketKey) {
+        return current;
+      }
+      futureRef.current = [
+        ...futureRef.current.slice(-(MAX_HISTORY - 1)),
+        cloneDrawings(current.items),
+      ];
+      return { ownerKey: current.ownerKey, items: filterByMarketKey(previous, marketKey) };
     });
     setSelectedId(null);
     setHistoryVersion((v) => v + 1);
-  }, []);
+  }, [marketKey]);
 
   const redo = useCallback(() => {
     const future = futureRef.current;
@@ -290,13 +327,19 @@ export function useDrawingsStore(marketKey: string) {
     }
     const nextState = future[future.length - 1];
     futureRef.current = future.slice(0, -1);
-    setDrawings((current) => {
-      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), cloneDrawings(current)];
-      return nextState;
+    setScoped((current) => {
+      if (current.ownerKey !== marketKey) {
+        return current;
+      }
+      pastRef.current = [
+        ...pastRef.current.slice(-(MAX_HISTORY - 1)),
+        cloneDrawings(current.items),
+      ];
+      return { ownerKey: current.ownerKey, items: filterByMarketKey(nextState, marketKey) };
     });
     setSelectedId(null);
     setHistoryVersion((v) => v + 1);
-  }, []);
+  }, [marketKey]);
 
   const saveFibTemplate = useCallback((template: FibSettings) => {
     const cloned = cloneFibSettings(template);
@@ -319,16 +362,18 @@ export function useDrawingsStore(marketKey: string) {
   const convertPositionToOrder = useCallback(
     (id: string) => {
       let newId: string | null = null;
-      setDrawings((prev) => {
-        const idx = prev.findIndex((d) => d.id === id);
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) return prev;
+        const idx = prev.items.findIndex((d) => d.id === id);
         if (idx === -1) return prev;
-        const target = prev[idx];
+        const target = prev.items[idx];
         if (target.type !== 'long_position' && target.type !== 'short_position') {
           return prev;
         }
-        pushPast(prev);
+        pushPast(prev.items);
         const order: GraphicalOrderDrawing = {
           id: createDrawingId('ord'),
+          marketKey,
           type: 'graphical_order',
           side: target.side,
           orderType: 'limit',
@@ -344,26 +389,27 @@ export function useDrawingsStore(marketKey: string) {
           createdAt: Date.now(),
         };
         newId = order.id;
-        const next = prev.slice();
+        const next = prev.items.slice();
         next[idx] = order;
-        return next;
+        return { ownerKey: prev.ownerKey, items: next };
       });
       if (newId) setSelectedId(newId);
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const convertOrderToPosition = useCallback(
     (id: string, defaultSpanSec: number, defaultPriceStep: number) => {
       let newId: string | null = null;
-      setDrawings((prev) => {
-        const idx = prev.findIndex((d) => d.id === id);
+      setScoped((prev) => {
+        if (prev.ownerKey !== marketKey) return prev;
+        const idx = prev.items.findIndex((d) => d.id === id);
         if (idx === -1) return prev;
-        const target = prev[idx];
+        const target = prev.items[idx];
         if (target.type !== 'graphical_order') {
           return prev;
         }
-        pushPast(prev);
+        pushPast(prev.items);
         const fallbackSl =
           target.side === 'long'
             ? target.entryPrice - defaultPriceStep
@@ -374,6 +420,7 @@ export function useDrawingsStore(marketKey: string) {
             : target.entryPrice - defaultPriceStep * 2;
         const pos: PositionDrawing = {
           id: createDrawingId('pos'),
+          marketKey,
           type: target.side === 'long' ? 'long_position' : 'short_position',
           side: target.side,
           startTime: target.createdTime,
@@ -389,13 +436,13 @@ export function useDrawingsStore(marketKey: string) {
           createdAt: Date.now(),
         };
         newId = pos.id;
-        const next = prev.slice();
+        const next = prev.items.slice();
         next[idx] = pos;
-        return next;
+        return { ownerKey: prev.ownerKey, items: next };
       });
       if (newId) setSelectedId(newId);
     },
-    [pushPast],
+    [marketKey, pushPast],
   );
 
   const selectedDrawing = drawings.find((d) => d.id === selectedId) ?? null;

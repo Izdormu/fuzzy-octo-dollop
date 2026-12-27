@@ -1,14 +1,11 @@
 import type { Candle } from '../../types/market';
 import type { TranslationKey } from '../../i18n/translations';
-import {
-  computeATRSeries,
-  computeBollingerBandwidthSeries,
-  computeEMASeries,
-} from './indicators';
+import type { MarketStructureMap } from './structureModel';
 import type { DetectorResult, MiniBacktestStats, ScannerOrderInput } from './types';
 
 export interface MiniBacktestInput {
   candles: Candle[];
+  structureMap: MarketStructureMap;
   order: ScannerOrderInput;
   detectors: DetectorResult[];
   lookaheadBars?: number;
@@ -24,22 +21,24 @@ function pickArchetype(detectors: DetectorResult[]): {
   if (byId.get('liquidity_sweep')?.status === 'pass') {
     return { archetype: 'sweep', patternKey: 'scanner.pattern.sweep' };
   }
-  if (byId.get('volatility')?.status === 'pass' && byId.get('volatility')?.score === 14) {
+  const volDet = byId.get('volatility');
+  if (volDet?.status === 'pass' && volDet.score >= volDet.maxScore) {
     return { archetype: 'squeeze', patternKey: 'scanner.pattern.squeeze' };
   }
-  if (byId.get('vwap_volume')?.status === 'pass' && byId.get('vwap_volume')?.score === 14) {
+  const vwapDet = byId.get('vwap_volume');
+  if (vwapDet?.status === 'pass' && vwapDet.score >= vwapDet.maxScore) {
     return { archetype: 'vwap', patternKey: 'scanner.pattern.vwap' };
   }
   return { archetype: 'pullback', patternKey: 'scanner.pattern.pullback' };
 }
 
 /**
- * Fast client-side empirical evaluator over the loaded historical candles.
- * Scans prior bars matching the dominant entry pattern archetype and simulates
- * whether SL or TP distance (% or R) was hit first within lookaheadBars.
+ * Fast client-side empirical evaluator coupled directly to the live SL/TP distances.
+ * Reuses precomputed series from MarketStructureMap so dragging SL/TP stays 60fps.
  */
 export function runLocalMiniBacktest({
   candles,
+  structureMap,
   order,
   detectors,
   lookaheadBars = 40,
@@ -60,12 +59,8 @@ export function runLocalMiniBacktest({
     return emptyStats(2.0);
   }
 
-  const atrSeries = computeATRSeries(candles, 14);
-  const ema20 = computeEMASeries(candles, 20);
-  const ema50 = computeEMASeries(candles, 50);
-  const bbwSeries = computeBollingerBandwidthSeries(candles, 20, 2);
-
-  const lastAtr = atrSeries[n - 1] ?? atrSeries[n - 2] ?? order.entry * 0.01;
+  const { atrSeries, ema20, ema50, bbwSeries, avgVol20 } = structureMap.series;
+  const lastAtr = structureMap.atr14 ?? order.entry * 0.01;
   const isLong = order.direction === 'long';
 
   const hasValidSl =
@@ -78,26 +73,13 @@ export function runLocalMiniBacktest({
     (isLong ? order.tp > order.entry : order.tp < order.entry);
 
   const slDistPct = hasValidSl
-    ? Math.abs(order.entry - order.sl!) / order.entry
+    ? Math.max(0.0002, Math.abs(order.entry - order.sl!) / order.entry)
     : Math.max(0.002, lastAtr / order.entry);
   const tpDistPct = hasValidTp
-    ? Math.abs(order.tp! - order.entry) / order.entry
+    ? Math.max(0.0002, Math.abs(order.tp! - order.entry) / order.entry)
     : slDistPct * 2.0;
 
   const rrUsed = slDistPct > 0 ? tpDistPct / slDistPct : 2.0;
-
-  // Precompute 20-bar rolling average volume for fast matching.
-  const avgVol: number[] = new Array(n).fill(0);
-  let volSum = 0;
-  for (let i = 0; i < n; i += 1) {
-    volSum += candles[i].volume;
-    if (i >= 20) {
-      volSum -= candles[i - 20].volume;
-    }
-    if (i >= 19) {
-      avgVol[i] = volSum / 20;
-    }
-  }
 
   let matchedSetups = 0;
   let tpHits = 0;
@@ -121,7 +103,6 @@ export function runLocalMiniBacktest({
 
     let matched = false;
     if (archetype === 'sweep') {
-      // Wick sweep below/above prior 12-bar extreme with close back inside.
       let extreme = isLong ? Infinity : -Infinity;
       for (let k = i - 12; k < i; k += 1) {
         if (isLong && candles[k].low < extreme) extreme = candles[k].low;
@@ -148,13 +129,12 @@ export function runLocalMiniBacktest({
         matched = pctRank <= 35 && dirOk;
       }
     } else if (archetype === 'vwap') {
-      const v = avgVol[i - 1];
-      const volSpike = v > 0 && c.volume >= v * 1.6;
+      const v = avgVol20[i];
+      const volSpike = v !== null && v > 0 && c.volume >= v * 1.6;
       const dist = isLong ? e20 - c.low : c.high - e20;
       const reclaimed = isLong ? c.close > e20 : c.close < e20;
       matched = volSpike && dist >= 0.4 * atr && reclaimed;
     } else {
-      // Trend pullback to EMA 20 with aligned EMA 20/50 structure.
       const trendOk = isLong ? e20 > e50 : e20 < e50;
       const touched = isLong
         ? c.low <= e20 * 1.002 && c.close > e20

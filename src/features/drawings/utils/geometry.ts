@@ -1,7 +1,9 @@
 import type {
   IChartApi,
   ISeriesApi,
+  ITimeScaleApi,
   Logical,
+  Time,
   UTCTimestamp,
 } from 'lightweight-charts';
 import type { Candle } from '../../../types/market';
@@ -44,7 +46,7 @@ export function inferBarIntervalSeconds(candles: Candle[]): number {
  * timestamps past the last candle) to a fractional logical bar index.
  */
 export function timeToFractionalLogical(time: number, candles: Candle[]): number | null {
-  if (candles.length === 0) {
+  if (candles.length === 0 || !Number.isFinite(time)) {
     return null;
   }
   const interval = inferBarIntervalSeconds(candles);
@@ -84,31 +86,46 @@ export function timeToFractionalLogical(time: number, candles: Candle[]): number
 }
 
 /**
- * Convert a fractional logical bar index (including future space > last index)
- * back to a Unix timestamp in seconds.
+ * Convert a fractional logical bar index (including future space > last index and
+ * historical space < 0) back to canonical Unix seconds.
  */
 export function fractionalLogicalToTime(logical: number, candles: Candle[]): number {
   const interval = inferBarIntervalSeconds(candles);
-  if (candles.length === 0) {
+  if (candles.length === 0 || !Number.isFinite(logical)) {
     return Math.round(Date.now() / 1000);
   }
+  const lastIdx = candles.length - 1;
+  if (logical <= 0) {
+    return Math.round(candles[0].time + logical * interval);
+  }
+  if (logical >= lastIdx) {
+    return Math.round(candles[lastIdx].time + (logical - lastIdx) * interval);
+  }
   const rounded = Math.round(logical);
-  if (rounded >= 0 && rounded < candles.length) {
+  if (Math.abs(logical - rounded) <= 0.15) {
     return candles[rounded].time;
   }
-  if (rounded < 0) {
-    return candles[0].time + rounded * interval;
-  }
-  const lastIdx = candles.length - 1;
-  return candles[lastIdx].time + (rounded - lastIdx) * interval;
+  const leftIdx = Math.floor(logical);
+  const rightIdx = Math.min(lastIdx, leftIdx + 1);
+  const frac = logical - leftIdx;
+  return Math.round(
+    candles[leftIdx].time + (candles[rightIdx].time - candles[leftIdx].time) * frac,
+  );
 }
 
-export function timeToCoordinate(time: number, api: ChartCoordApi): number | null {
-  const { chart, candles } = api;
-  if (candles.length === 0) {
+/**
+ * Resilient Unix-timestamp -> plot X coordinate helper across timeframe switches,
+ * future space right of the last bar, and history left of the first bar.
+ */
+export function timestampToX(
+  time: number,
+  candles: Candle[],
+  timeScale: ITimeScaleApi<Time>,
+): number | null {
+  if (candles.length === 0 || !Number.isFinite(time)) {
     return null;
   }
-  const direct = chart.timeScale().timeToCoordinate(time as UTCTimestamp);
+  const direct = timeScale.timeToCoordinate(time as UTCTimestamp);
   if (direct !== null && Number.isFinite(direct)) {
     return direct;
   }
@@ -116,8 +133,12 @@ export function timeToCoordinate(time: number, api: ChartCoordApi): number | nul
   if (logical === null) {
     return null;
   }
-  const fromLogical = chart.timeScale().logicalToCoordinate(logical as Logical);
+  const fromLogical = timeScale.logicalToCoordinate(logical as Logical);
   return fromLogical !== null && Number.isFinite(fromLogical) ? fromLogical : null;
+}
+
+export function timeToCoordinate(time: number, api: ChartCoordApi): number | null {
+  return timestampToX(time, api.candles, api.chart.timeScale());
 }
 
 export function priceToCoordinate(price: number, api: ChartCoordApi): number | null {

@@ -84,6 +84,7 @@ interface CandlestickChartProps {
   timeframeLabel: string;
   precision: number;
   candles: Candle[];
+  datasetKey: string;
   datasetVersion: number;
   indicators: IndicatorSettings;
   priceScaleMode: PriceScaleModeId;
@@ -132,6 +133,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       timeframeLabel,
       precision,
       candles,
+      datasetKey,
       datasetVersion,
       indicators,
       priceScaleMode,
@@ -189,6 +191,10 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       totalHeight: 0,
     });
     const [viewportTick, setViewportTick] = useState(0);
+    const [appliedDataset, setAppliedDataset] = useState<{ key: string; version: number }>({
+      key: '',
+      version: -1,
+    });
 
     const syncAutoScaleState = useCallback(() => {
       const chart = chartRef.current;
@@ -269,10 +275,16 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
       chart.priceScale('right').applyOptions({ autoScale: true });
       window.requestAnimationFrame(() => {
+        syncAxisDimensions();
         syncAutoScaleState();
-        scheduleOverlaySync();
+        setViewportTick((t) => t + 1);
+        window.requestAnimationFrame(() => {
+          syncAxisDimensions();
+          syncAutoScaleState();
+          setViewportTick((t) => t + 1);
+        });
       });
-    }, [syncAutoScaleState, scheduleOverlaySync]);
+    }, [syncAxisDimensions, syncAutoScaleState]);
 
     useEffect(() => {
       resetCameraToLatestPriceRef.current = resetCameraToLatestPrice;
@@ -650,6 +662,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         syncAutoScaleState();
         setLegend({ candle: null, sma20: null, ema50: null });
         setLatestVolume(null);
+        setAppliedDataset({ key: '', version: -1 });
         scheduleOverlaySync();
         return;
       }
@@ -744,11 +757,13 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       }
 
       resetCameraToLatestPrice();
+      setAppliedDataset({ key: datasetKey, version: datasetVersion });
       setLegend(getLatestSnapshot());
       setLatestVolume(latest.volume);
       onPeriodStatsChange(computePeriodStats(clonedCandles));
     }, [
       candles,
+      datasetKey,
       datasetVersion,
       precision,
       onPeriodStatsChange,
@@ -889,6 +904,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         />
 
         {renderOverlay &&
+          candlesRef.current.length > 0 &&
+          appliedDataset.version === datasetVersion &&
+          appliedDataset.key === datasetKey &&
           renderOverlay({
             chart: chartRef.current,
             series: candleSeriesRef.current,
