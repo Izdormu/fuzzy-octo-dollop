@@ -114,6 +114,31 @@ export function fractionalLogicalToTime(logical: number, candles: Candle[]): num
 }
 
 /**
+ * Convert a possibly fractional logical index to a plot X coordinate.
+ * lightweight-charts v5.4.0 checks `Number.isInteger(logical)` inside `logicalToCoordinate`
+ * and silently returns `0` for fractional values, so interpolate linearly between
+ * surrounding integer indices instead.
+ */
+export function logicalToX(logical: number, timeScale: ITimeScaleApi<Time>): number | null {
+  if (!Number.isFinite(logical)) {
+    return null;
+  }
+  const nearest = Math.round(logical);
+  if (Math.abs(logical - nearest) < 1e-9) {
+    const exact = timeScale.logicalToCoordinate(nearest as Logical);
+    return exact !== null && Number.isFinite(exact) ? exact : null;
+  }
+  const lo = Math.floor(logical);
+  const frac = logical - lo;
+  const x0 = timeScale.logicalToCoordinate(lo as Logical);
+  const x1 = timeScale.logicalToCoordinate((lo + 1) as Logical);
+  if (x0 === null || x1 === null || !Number.isFinite(x0) || !Number.isFinite(x1)) {
+    return null;
+  }
+  return x0 + (x1 - x0) * frac;
+}
+
+/**
  * Resilient Unix-timestamp -> plot X coordinate helper across timeframe switches,
  * future space right of the last bar, and history left of the first bar.
  */
@@ -133,8 +158,7 @@ export function timestampToX(
   if (logical === null) {
     return null;
   }
-  const fromLogical = timeScale.logicalToCoordinate(logical as Logical);
-  return fromLogical !== null && Number.isFinite(fromLogical) ? fromLogical : null;
+  return logicalToX(logical, timeScale);
 }
 
 export function timeToCoordinate(time: number, api: ChartCoordApi): number | null {
